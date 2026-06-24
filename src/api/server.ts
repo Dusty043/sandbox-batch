@@ -8,7 +8,7 @@ import { loadRuntimeConfig } from "../config/runtime-config.js";
 import { defaultPolicyProfile } from "../policy/default-profile.js";
 import { ApiKeyAuthProvider } from "../auth/api-key-auth.js";
 import type { AuthProvider } from "../auth/api-key-auth.js";
-import type { Actor, Project } from "../types.js";
+import type { Actor, Project, WorkloadStatus } from "../types.js";
 
 const DEV_ACTOR: Actor = {
   id: "user_dev_001",
@@ -72,7 +72,8 @@ export function createServer({
       }
 
       if (req.method === "GET" && url.pathname === "/sandbox/workloads") {
-        const records = await service!.listWorkloads();
+        const statusParam = url.searchParams.get("status") as WorkloadStatus | null;
+        const records = await service!.listWorkloads(statusParam ? { status: statusParam } : {});
         return sendJson(res, 200, { records });
       }
 
@@ -133,6 +134,29 @@ export function createServer({
           reason: body.reason as string | undefined
         });
         return sendJson(res, mockResultStatus(result.result), result);
+      }
+
+      // RFC 9110 §15.5.6 — return 405 with Allow header for known paths with wrong method
+      const METHOD_MAP: Array<[RegExp | string, string[]]> = [
+        ["/health", ["GET"]],
+        ["/sandbox/workloads", ["GET", "POST"]],
+        ["/admin/cleanup", ["POST"]],
+        [/^\/sandbox\/workloads\/[^/]+$/, ["GET"]],
+        [/^\/sandbox\/workloads\/[^/]+\/sync$/, ["POST"]],
+        [/^\/sandbox\/workloads\/[^/]+\/audit$/, ["GET"]],
+        [/^\/sandbox\/workloads\/[^/]+\/cancel$/, ["POST"]],
+        [/^\/sandbox\/workloads\/[^/]+\/logs$/, ["GET"]],
+        [/^\/sandbox\/workloads\/[^/]+\/mock\/succeed$/, ["POST"]],
+        [/^\/sandbox\/workloads\/[^/]+\/mock\/fail$/, ["POST"]],
+      ];
+      for (const [pattern, allowed] of METHOD_MAP) {
+        const pathMatches = typeof pattern === "string"
+          ? url.pathname === pattern
+          : (pattern as RegExp).test(url.pathname);
+        if (pathMatches && !allowed.includes(req.method!)) {
+          res.setHeader("Allow", allowed.join(", "));
+          return sendJson(res, 405, { error: "method_not_allowed", allow: allowed });
+        }
       }
 
       return sendJson(res, 404, { error: "not_found" });

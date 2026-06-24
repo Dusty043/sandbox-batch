@@ -390,3 +390,82 @@ test("full HTTP flow: submit -> sync -> mock/succeed with audit", async () => {
     await stop();
   }
 });
+
+// ---------------------------------------------------------------------------
+// ISSUE-003/004 — mixed-state list behavior and ?status= filter
+// ---------------------------------------------------------------------------
+
+test("GET /sandbox/workloads returns all records including policy_denied by default", async () => {
+  const { req, stop } = await setupServer();
+  try {
+    // One valid submission (submitted) and one invalid (policy_denied)
+    await req("POST", "/sandbox/workloads", { manifest: await loadManifest("small-job.json") });
+    await req("POST", "/sandbox/workloads", { manifest: { bad: true } });
+
+    const { status, body } = await req("GET", "/sandbox/workloads");
+    assert.equal(status, 200);
+    assert.equal(body.records.length, 2);
+    const statuses = body.records.map((r: any) => r.status).sort();
+    assert.deepEqual(statuses, ["policy_denied", "submitted"]);
+  } finally {
+    await stop();
+  }
+});
+
+test("GET /sandbox/workloads?status=submitted excludes policy_denied records", async () => {
+  const { req, stop } = await setupServer();
+  try {
+    await req("POST", "/sandbox/workloads", { manifest: await loadManifest("small-job.json") });
+    await req("POST", "/sandbox/workloads", { manifest: { bad: true } });
+
+    const { status, body } = await req("GET", "/sandbox/workloads?status=submitted");
+    assert.equal(status, 200);
+    assert.equal(body.records.length, 1);
+    assert.equal(body.records[0].status, "submitted");
+  } finally {
+    await stop();
+  }
+});
+
+test("GET /sandbox/workloads?status=policy_denied returns only denied records", async () => {
+  const { req, stop } = await setupServer();
+  try {
+    await req("POST", "/sandbox/workloads", { manifest: await loadManifest("small-job.json") });
+    await req("POST", "/sandbox/workloads", { manifest: { bad: true } });
+
+    const { status, body } = await req("GET", "/sandbox/workloads?status=policy_denied");
+    assert.equal(status, 200);
+    assert.equal(body.records.length, 1);
+    assert.equal(body.records[0].status, "policy_denied");
+  } finally {
+    await stop();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// ISSUE-005 — wrong HTTP methods must return 405 with Allow header
+// ---------------------------------------------------------------------------
+
+test("DELETE /sandbox/workloads returns 405 with Allow: GET, POST", async () => {
+  const { req, stop } = await setupServer();
+  try {
+    const { status, body } = await req("DELETE", "/sandbox/workloads");
+    assert.equal(status, 405);
+    assert.ok(Array.isArray(body.allow), "allow field must be an array");
+    assert.ok(body.allow.includes("GET"), "GET must be in allow list");
+    assert.ok(body.allow.includes("POST"), "POST must be in allow list");
+  } finally {
+    await stop();
+  }
+});
+
+test("PUT /health returns 405 with Allow: GET", async () => {
+  const { req, stop } = await setupServer();
+  try {
+    const { status, body } = await req("PUT", "/health");
+    assert.equal(status, 405);
+    assert.deepEqual(body.allow, ["GET"]);
+  } finally {
+    await stop();
+  }
+});
