@@ -2,12 +2,36 @@ import {
   RegisterJobDefinitionCommand,
   SubmitJobCommand,
   TerminateJobCommand,
-  DescribeJobsCommand
+  DescribeJobsCommand,
+  type BatchClient
 } from "@aws-sdk/client-batch";
-import { GetLogEventsCommand } from "@aws-sdk/client-cloudwatch-logs";
+import { GetLogEventsCommand, type CloudWatchLogsClient } from "@aws-sdk/client-cloudwatch-logs";
+import type { ExecutionPlan, SandboxAdapter, SubmitResult } from "../types.js";
 import { mapProviderStatus } from "../sandbox-service.js";
 
-export function buildRegisterJobDefinitionInput(plan, { jobRoleArn = null, executionRoleArn = null } = {}) {
+interface RegisterJobDefinitionInput {
+  jobDefinitionName: string;
+  type: string;
+  containerProperties: {
+    image: string;
+    command: string[];
+    resourceRequirements: Array<{ type: string; value: string }>;
+    environment: Array<{ name: string; value: string }>;
+    logConfiguration: {
+      logDriver: string;
+      options: Record<string, string>;
+    };
+    jobRoleArn?: string;
+    executionRoleArn?: string;
+  };
+  tags: Record<string, string>;
+  timeout: { attemptDurationSeconds: number };
+}
+
+export function buildRegisterJobDefinitionInput(
+  plan: ExecutionPlan,
+  { jobRoleArn = null, executionRoleArn = null }: { jobRoleArn?: string | null; executionRoleArn?: string | null } = {}
+): RegisterJobDefinitionInput {
   return {
     jobDefinitionName: `sandbox-${plan.workloadId}`,
     type: "container",
@@ -37,7 +61,7 @@ export function buildRegisterJobDefinitionInput(plan, { jobRoleArn = null, execu
   };
 }
 
-export function buildSubmitJobInput(plan, jobDefinitionArn) {
+export function buildSubmitJobInput(plan: ExecutionPlan, jobDefinitionArn: string) {
   return {
     jobName: `sandbox-${plan.workloadId}`,
     jobQueue: plan.queueName,
@@ -46,18 +70,33 @@ export function buildSubmitJobInput(plan, jobDefinitionArn) {
   };
 }
 
-export class AwsBatchAdapter {
-  constructor({ batchClient, logsClient, jobRoleArn = null, executionRoleArn = null }) {
+export class AwsBatchAdapter implements SandboxAdapter {
+  private batchClient: BatchClient;
+  private logsClient: CloudWatchLogsClient;
+  private jobRoleArn: string | null;
+  private executionRoleArn: string | null;
+  // AWS Batch has no "cancelled" status — jobs terminate as FAILED after TerminateJob.
+  // Track intent locally so getStatus() can return "cancelled" for jobs we cancelled.
+  private _cancelled: Set<string> = new Set();
+
+  constructor({
+    batchClient,
+    logsClient,
+    jobRoleArn = null,
+    executionRoleArn = null
+  }: {
+    batchClient: BatchClient;
+    logsClient: CloudWatchLogsClient;
+    jobRoleArn?: string | null;
+    executionRoleArn?: string | null;
+  }) {
     this.batchClient = batchClient;
     this.logsClient = logsClient;
     this.jobRoleArn = jobRoleArn;
     this.executionRoleArn = executionRoleArn;
-    // AWS Batch has no "cancelled" status — jobs terminate as FAILED after TerminateJob.
-    // Track intent locally so getStatus() can return "cancelled" for jobs we cancelled.
-    this._cancelled = new Set();
   }
 
-  async submit(plan) {
+  async submit(plan: ExecutionPlan): Promise<SubmitResult> {
     const { jobDefinitionArn } = await this.batchClient.send(
       new RegisterJobDefinitionCommand(
         buildRegisterJobDefinitionInput(plan, {
@@ -67,12 +106,12 @@ export class AwsBatchAdapter {
       )
     );
     const { jobId } = await this.batchClient.send(
-      new SubmitJobCommand(buildSubmitJobInput(plan, jobDefinitionArn))
+      new SubmitJobCommand(buildSubmitJobInput(plan, jobDefinitionArn!))
     );
-    return { providerExecutionId: jobId, status: "submitted" };
+    return { providerExecutionId: jobId!, status: "submitted" };
   }
 
-  async cancel(providerExecutionId) {
+  async cancel(providerExecutionId: string): Promise<void> {
     this._cancelled.add(providerExecutionId);
     try {
       await this.batchClient.send(
@@ -86,16 +125,16 @@ export class AwsBatchAdapter {
     }
   }
 
-  async getStatus(providerExecutionId) {
+  async getStatus(providerExecutionId: string): Promise<string> {
     if (this._cancelled.has(providerExecutionId)) return "cancelled";
     const { jobs } = await this.batchClient.send(
       new DescribeJobsCommand({ jobs: [providerExecutionId] })
     );
     if (!jobs || jobs.length === 0) return "unknown";
-    return mapProviderStatus(jobs[0].status);
+    return mapProviderStatus(jobs[0].status ?? "");
   }
 
-  async getLogs(providerExecutionId) {
+  async getLogs(providerExecutionId: string): Promise<string[]> {
     if (this._cancelled.has(providerExecutionId)) return [];
 
     const { jobs } = await this.batchClient.send(

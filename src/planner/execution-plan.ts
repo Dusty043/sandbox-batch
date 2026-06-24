@@ -1,11 +1,13 @@
-const RESOURCE_PRESETS = {
+import type { Actor, ExecutionPlan, Manifest, Project, ResourceConfig, ResourcePreset } from "../types.js";
+
+const RESOURCE_PRESETS: Record<ResourcePreset, Omit<ResourceConfig, "preset"> & { queue: string }> = {
   tiny: { vcpus: 0.25, cpuUnits: 256, memoryMiB: 512, queue: "sandbox-dev-tiny" },
   small: { vcpus: 0.5, cpuUnits: 512, memoryMiB: 1024, queue: "sandbox-dev-small" },
   medium: { vcpus: 1, cpuUnits: 1024, memoryMiB: 2048, queue: "sandbox-dev-medium" },
   large: { vcpus: 2, cpuUnits: 2048, memoryMiB: 4096, queue: "sandbox-dev-large" }
 };
 
-export function chooseExecutionLane(manifest) {
+export function chooseExecutionLane(manifest: Manifest): string {
   switch (manifest.spec.type) {
     case "job":
       return "aws-batch";
@@ -20,7 +22,19 @@ export function chooseExecutionLane(manifest) {
   }
 }
 
-export function buildExecutionPlan({ workloadId, actor, project, manifest, now = new Date() }) {
+export function buildExecutionPlan({
+  workloadId,
+  actor,
+  project,
+  manifest,
+  now = new Date()
+}: {
+  workloadId: string;
+  actor: Actor;
+  project: Project;
+  manifest: Manifest;
+  now?: Date;
+}): ExecutionPlan {
   const preset = RESOURCE_PRESETS[manifest.spec.resources.preset];
   if (!preset) {
     throw new Error(`Unknown resource preset: ${manifest.spec.resources.preset}`);
@@ -92,8 +106,14 @@ export function buildExecutionPlan({ workloadId, actor, project, manifest, now =
   };
 }
 
-export function authorizeExecutionPlan({ actor, plan }) {
-  const reasons = [];
+export function authorizeExecutionPlan({
+  actor,
+  plan
+}: {
+  actor: Actor;
+  plan: ExecutionPlan;
+}): { result: "allow" | "deny"; reasons: string[] } {
+  const reasons: string[] = [];
 
   if (plan.network.assignPublicIp !== false) {
     reasons.push("Execution plan attempted to assign a public IP.");

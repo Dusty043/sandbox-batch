@@ -3,11 +3,17 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { validateAndNormalizeManifest } from "../src/domain/manifest.js";
 import { buildExecutionPlan, authorizeExecutionPlan } from "../src/planner/execution-plan.js";
+import type { Actor, Project, Manifest } from "../src/types.js";
 
-const actor = { id: "user_dev_001", role: "developer", team: "ai-platform" };
-const project = { id: "project-intake-os", ownerTeam: "ai-platform", sensitivity: "internal" };
-const raw = JSON.parse(await readFile(new URL("../examples/workloads/small-job.json", import.meta.url), "utf8"));
-const manifest = validateAndNormalizeManifest(raw).manifest;
+const actor: Actor = { id: "user_dev_001", role: "developer", team: "ai-platform" };
+const project: Project = { id: "project-intake-os", ownerTeam: "ai-platform", sensitivity: "internal" };
+
+const raw = JSON.parse(
+  await readFile(new URL("../examples/workloads/small-job.json", import.meta.url), "utf8")
+) as unknown;
+const _valResult = validateAndNormalizeManifest(raw);
+if (!_valResult.ok) throw new Error("small-job.json fixture failed validation");
+const manifest: Manifest = _valResult.manifest;
 
 test("planner maps manifest into an aws-batch execution plan", () => {
   const now = new Date("2026-06-16T00:00:00.000Z");

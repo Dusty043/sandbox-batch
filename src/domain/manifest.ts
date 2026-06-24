@@ -1,16 +1,18 @@
+import type { Manifest, ManifestPatch, ValidationError, ValidationResult } from "../types.js";
+
 const WORKLOAD_TYPES = new Set(["job", "service", "scheduled", "crashbox"]);
 const RESOURCE_PRESETS = new Set(["tiny", "small", "medium", "large"]);
 const NETWORK_EXPOSURES = new Set(["none", "private", "public"]);
 const PERSISTENCE_MODES = new Set(["ephemeral", "artifact", "volume"]);
 
-export function validateAndNormalizeManifest(raw) {
-  const errors = [];
+export function validateAndNormalizeManifest(raw: unknown): ValidationResult {
+  const errors: ValidationError[] = [];
 
   if (!isObject(raw)) {
     return { ok: false, errors: [{ path: "$", message: "Manifest must be a JSON object." }] };
   }
 
-  const manifest = deepClone(raw);
+  const manifest = deepClone(raw as Record<string, unknown>);
 
   requireString(errors, manifest, "apiVersion", { equals: "sandbox/v1" });
   requireString(errors, manifest, "kind", { equals: "Workload" });
@@ -95,11 +97,11 @@ export function validateAndNormalizeManifest(raw) {
     return { ok: false, errors };
   }
 
-  return { ok: true, manifest };
+  return { ok: true, manifest: manifest as unknown as Manifest };
 }
 
-export function applyManifestPatches(manifest, patches) {
-  const next = deepClone(manifest);
+export function applyManifestPatches(manifest: Manifest, patches: ManifestPatch[]): Manifest {
+  const next = deepClone(manifest as unknown as Record<string, unknown>);
   for (const patch of patches) {
     if (patch.op !== "replace") {
       throw new Error(`Unsupported patch op: ${patch.op}`);
@@ -107,10 +109,10 @@ export function applyManifestPatches(manifest, patches) {
     const path = patch.path.replace(/^\//, "").replaceAll("/", ".");
     setPath(next, path, patch.value);
   }
-  return next;
+  return next as unknown as Manifest;
 }
 
-export function getManifestSummary(manifest) {
+export function getManifestSummary(manifest: Manifest) {
   return {
     name: manifest.metadata.name,
     owner: manifest.metadata.owner,
@@ -125,14 +127,19 @@ export function getManifestSummary(manifest) {
   };
 }
 
-function requireObject(errors, obj, path) {
+type StringOptions = {
+  equals?: string;
+  oneOf?: Set<string>;
+};
+
+function requireObject(errors: ValidationError[], obj: Record<string, unknown>, path: string): void {
   const value = getPath(obj, path);
   if (!isObject(value)) {
     errors.push({ path, message: "Expected object." });
   }
 }
 
-function requireString(errors, obj, path, options = {}) {
+function requireString(errors: ValidationError[], obj: Record<string, unknown>, path: string, options: StringOptions = {}): void {
   const value = getPath(obj, path);
   if (typeof value !== "string" || value.trim() === "") {
     errors.push({ path, message: "Expected non-empty string." });
@@ -148,81 +155,82 @@ function requireString(errors, obj, path, options = {}) {
   }
 }
 
-function requirePositiveInteger(errors, obj, path) {
+function requirePositiveInteger(errors: ValidationError[], obj: Record<string, unknown>, path: string): void {
   const value = getPath(obj, path);
-  if (!Number.isInteger(value) || value <= 0) {
+  if (!Number.isInteger(value) || (value as number) <= 0) {
     errors.push({ path, message: "Expected positive integer." });
   }
 }
 
-function requireNonNegativeInteger(errors, obj, path) {
+function requireNonNegativeInteger(errors: ValidationError[], obj: Record<string, unknown>, path: string): void {
   const value = getPath(obj, path);
-  if (!Number.isInteger(value) || value < 0) {
+  if (!Number.isInteger(value) || (value as number) < 0) {
     errors.push({ path, message: "Expected non-negative integer." });
   }
 }
 
-function requireStringArray(errors, obj, path) {
+function requireStringArray(errors: ValidationError[], obj: Record<string, unknown>, path: string): void {
   const value = getPath(obj, path);
   if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string")) {
     errors.push({ path, message: "Expected array of strings." });
   }
 }
 
-function requirePositiveIntegerArray(errors, obj, path) {
+function requirePositiveIntegerArray(errors: ValidationError[], obj: Record<string, unknown>, path: string): void {
   const value = getPath(obj, path);
   if (!Array.isArray(value) || value.some((entry) => !Number.isInteger(entry) || entry <= 0)) {
     errors.push({ path, message: "Expected array of positive integers." });
   }
 }
 
-function requireStringRecord(errors, obj, path) {
+function requireStringRecord(errors: ValidationError[], obj: Record<string, unknown>, path: string): void {
   const value = getPath(obj, path);
   if (!isObject(value)) {
     errors.push({ path, message: "Expected object with string values." });
     return;
   }
 
-  for (const [key, entry] of Object.entries(value)) {
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
     if (typeof entry !== "string") {
       errors.push({ path: `${path}.${key}`, message: "Expected string value." });
     }
   }
 }
 
-function requireSecretRefs(errors, obj, path) {
+function requireSecretRefs(errors: ValidationError[], obj: Record<string, unknown>, path: string): void {
   const value = getPath(obj, path);
   if (!Array.isArray(value)) {
     errors.push({ path, message: "Expected array of secret references." });
     return;
   }
 
-  value.forEach((secret, index) => {
+  (value as unknown[]).forEach((secret, index) => {
     if (!isObject(secret)) {
       errors.push({ path: `${path}.${index}`, message: "Expected secret reference object." });
       return;
     }
-    if (typeof secret.name !== "string" || secret.name.trim() === "") {
+    const s = secret as Record<string, unknown>;
+    if (typeof s.name !== "string" || (s.name as string).trim() === "") {
       errors.push({ path: `${path}.${index}.name`, message: "Expected non-empty string." });
     }
-    if (typeof secret.source !== "string" || secret.source.trim() === "") {
+    if (typeof s.source !== "string" || (s.source as string).trim() === "") {
       errors.push({ path: `${path}.${index}.source`, message: "Expected non-empty string." });
     }
   });
 }
 
-export function getPath(obj, path) {
-  return path.split(".").reduce((current, key) => {
-    if (current == null) return undefined;
-    return current[key];
+export function getPath(obj: Record<string, unknown>, path: string): unknown {
+  return path.split(".").reduce<unknown>((current, key) => {
+    if (current == null || typeof current !== "object" || Array.isArray(current)) return undefined;
+    return (current as Record<string, unknown>)[key];
   }, obj);
 }
 
-export function hasPath(obj, path) {
+export function hasPath(obj: Record<string, unknown>, path: string): boolean {
   return getPath(obj, path) !== undefined;
 }
 
-export function setPath(obj, path, value) {
+export function setPath(obj: Record<string, unknown>, path: string, value: unknown): void {
   const parts = path.split(".");
   let current = obj;
   for (let index = 0; index < parts.length - 1; index++) {
@@ -230,15 +238,15 @@ export function setPath(obj, path, value) {
     if (!isObject(current[key])) {
       current[key] = {};
     }
-    current = current[key];
+    current = current[key] as Record<string, unknown>;
   }
   current[parts[parts.length - 1]] = value;
 }
 
-export function isObject(value) {
+export function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-export function deepClone(value) {
-  return JSON.parse(JSON.stringify(value));
+export function deepClone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
 }

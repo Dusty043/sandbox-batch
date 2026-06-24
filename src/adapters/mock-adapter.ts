@@ -1,9 +1,20 @@
-export class MockSandboxAdapter {
-  constructor() {
-    this.executions = new Map();
-  }
+import type { ExecutionPlan, SandboxAdapter, SubmitResult } from "../types.js";
 
-  async submit(plan) {
+interface MockExecution {
+  providerExecutionId: string;
+  workloadId: string;
+  status: string;
+  submittedAt: string;
+  plan: ExecutionPlan;
+  logs: string[];
+  cancelledAt?: string;
+  finishedAt?: string;
+}
+
+export class MockSandboxAdapter implements SandboxAdapter {
+  private executions: Map<string, MockExecution> = new Map();
+
+  async submit(plan: ExecutionPlan): Promise<SubmitResult> {
     const providerExecutionId = `mock:${plan.workloadId}`;
     this.executions.set(providerExecutionId, {
       providerExecutionId,
@@ -24,7 +35,7 @@ export class MockSandboxAdapter {
     };
   }
 
-  async cancel(providerExecutionId) {
+  async cancel(providerExecutionId: string): Promise<void> {
     const execution = this.executions.get(providerExecutionId);
     if (!execution) {
       return;
@@ -34,7 +45,7 @@ export class MockSandboxAdapter {
     execution.logs.push(`[mock] cancelled ${execution.workloadId}`);
   }
 
-  async getStatus(providerExecutionId) {
+  async getStatus(providerExecutionId: string): Promise<string> {
     const execution = this.executions.get(providerExecutionId);
     if (!execution) {
       return "unknown";
@@ -42,7 +53,7 @@ export class MockSandboxAdapter {
     return execution.status;
   }
 
-  async getLogs(providerExecutionId) {
+  async getLogs(providerExecutionId: string): Promise<string[]> {
     const execution = this.executions.get(providerExecutionId);
     if (!execution) {
       return [];
@@ -50,7 +61,7 @@ export class MockSandboxAdapter {
     return execution.logs;
   }
 
-  async markSucceeded(providerExecutionId) {
+  async markSucceeded(providerExecutionId: string): Promise<void> {
     const execution = this.executions.get(providerExecutionId);
     if (!execution) return;
     execution.status = "succeeded";
@@ -58,7 +69,7 @@ export class MockSandboxAdapter {
     execution.logs.push(`[mock] succeeded ${execution.workloadId}`);
   }
 
-  async markFailed(providerExecutionId, reason = "mock failure") {
+  async markFailed(providerExecutionId: string, reason = "mock failure"): Promise<void> {
     const execution = this.executions.get(providerExecutionId);
     if (!execution) return;
     execution.status = "failed";

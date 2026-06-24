@@ -12,20 +12,21 @@ import {
 import { GetLogEventsCommand } from "@aws-sdk/client-cloudwatch-logs";
 import { validateAndNormalizeManifest } from "../src/domain/manifest.js";
 import { buildExecutionPlan } from "../src/planner/execution-plan.js";
+import type { SandboxAdapter, ExecutionPlan } from "../src/types.js";
 
-// "submitted" is valid: AWS Batch jobs sit in SUBMITTED/PENDING/RUNNABLE before running
 const VALID_STATUSES = new Set(["submitted", "running", "succeeded", "failed", "cancelled", "unknown"]);
 
-async function buildTestPlan(workloadId = "sw_contracttest0001") {
+async function buildTestPlan(workloadId = "sw_contracttest0001"): Promise<ExecutionPlan> {
   const raw = JSON.parse(
     await readFile(new URL("../examples/workloads/small-job.json", import.meta.url), "utf8")
-  );
-  const { manifest } = validateAndNormalizeManifest(raw);
+  ) as unknown;
+  const validation = validateAndNormalizeManifest(raw);
+  if (!validation.ok) throw new Error("fixture validation failed");
   return buildExecutionPlan({
     workloadId,
     actor: { id: "user_test", role: "developer", team: "ai-platform" },
     project: { id: "project-test", ownerTeam: "ai-platform" },
-    manifest,
+    manifest: validation.manifest,
     now: new Date("2026-06-17T00:00:00.000Z")
   });
 }
@@ -35,13 +36,11 @@ async function buildTestPlan(workloadId = "sw_contracttest0001") {
 // ---------------------------------------------------------------------------
 
 class FakeBatchClient {
-  constructor() {
-    this.jobs = new Map(); // jobId -> { status: string }
-    this._defCounter = 0;
-    this._jobCounter = 0;
-  }
+  jobs = new Map<string, { status: string; logStreamName: string }>();
+  private _defCounter = 0;
+  private _jobCounter = 0;
 
-  async send(command) {
+  async send(command: any): Promise<any> {
     if (command instanceof RegisterJobDefinitionCommand) {
       return {
         jobDefinitionArn: `arn:aws:batch:us-east-1:123456789012:job-definition/${command.input.jobDefinitionName}:${++this._defCounter}`
@@ -49,7 +48,6 @@ class FakeBatchClient {
     }
     if (command instanceof SubmitJobCommand) {
       const jobId = `fake-job-${++this._jobCounter}`;
-      // Include a fake logStreamName so getLogs() can discover the stream
       this.jobs.set(jobId, {
         status: "SUBMITTED",
         logStreamName: `sandbox/${command.input.jobName}/${jobId}/0`
@@ -58,14 +56,13 @@ class FakeBatchClient {
     }
     if (command instanceof TerminateJobCommand) {
       const job = this.jobs.get(command.input.jobId);
-      // Real Batch throws for unknown jobs — adapter's cancel() must catch this
       if (!job) throw new Error(`FakeBatchClient: unknown job ${command.input.jobId}`);
       job.status = "FAILED";
       return {};
     }
     if (command instanceof DescribeJobsCommand) {
-      const jobs = command.input.jobs
-        .map(id => {
+      const jobs = (command.input.jobs as string[])
+        .map((id: string) => {
           const job = this.jobs.get(id);
           if (!job) return null;
           return {
@@ -87,9 +84,8 @@ class FakeBatchClient {
   }
 }
 
-// FakeLogsClient handles GetLogEventsCommand for Phase 2D log stream reconstruction.
 class FakeLogsClient {
-  async send(command) {
+  async send(command: any): Promise<any> {
     if (command instanceof GetLogEventsCommand) {
       return {
         events: [
@@ -107,24 +103,17 @@ class FakeLogsClient {
 // Parameterized contract suite
 // ---------------------------------------------------------------------------
 
-/**
- * runAdapterContract — parameterized contract suite.
- * Run against MockSandboxAdapter now. Usage for real adapter:
- *   runAdapterContract("AwsBatchAdapter", () => new AwsBatchAdapter({ batchClient: ..., logsClient: ... }));
- *
- * NOTE: submit(plan) may perform multiple provider calls internally
- * (e.g. RegisterJobDefinition + SubmitJob for AWS Batch). The contract
- * only constrains inputs/outputs, not provider call count.
- */
-function runAdapterContract(adapterName, createAdapter) {
+function runAdapterContract(adapterName: string, createAdapter: () => SandboxAdapter): void {
   const prefix = `${adapterName} contract`;
 
   test(`${prefix}: submit() returns a non-empty providerExecutionId`, async () => {
     const adapter = createAdapter();
     const plan = await buildTestPlan();
     const result = await adapter.submit(plan);
-    assert.ok(typeof result.providerExecutionId === "string" && result.providerExecutionId.length > 0,
-      "providerExecutionId must be a non-empty string");
+    assert.ok(
+      typeof result.providerExecutionId === "string" && result.providerExecutionId.length > 0,
+      "providerExecutionId must be a non-empty string"
+    );
   });
 
   test(`${prefix}: submit() returns a status field`, async () => {
@@ -148,8 +137,7 @@ function runAdapterContract(adapterName, createAdapter) {
   test(`${prefix}: getLogs() on unknown id returns empty array`, async () => {
     const adapter = createAdapter();
     const logs = await adapter.getLogs("unknown-exec-id");
-    assert.ok(Array.isArray(logs) && logs.length === 0,
-      "getLogs() on unknown id must return []");
+    assert.ok(Array.isArray(logs) && logs.length === 0, "getLogs() on unknown id must return []");
   });
 
   test(`${prefix}: getStatus() after submit() returns a valid status`, async () => {
@@ -157,8 +145,10 @@ function runAdapterContract(adapterName, createAdapter) {
     const plan = await buildTestPlan();
     const { providerExecutionId } = await adapter.submit(plan);
     const status = await adapter.getStatus(providerExecutionId);
-    assert.ok(VALID_STATUSES.has(status),
-      `getStatus() returned "${status}", expected one of: ${[...VALID_STATUSES].join(", ")}`);
+    assert.ok(
+      VALID_STATUSES.has(status),
+      `getStatus() returned "${status}", expected one of: ${[...VALID_STATUSES].join(", ")}`
+    );
   });
 
   test(`${prefix}: getLogs() after submit() returns array of strings`, async () => {
@@ -167,8 +157,10 @@ function runAdapterContract(adapterName, createAdapter) {
     const { providerExecutionId } = await adapter.submit(plan);
     const logs = await adapter.getLogs(providerExecutionId);
     assert.ok(Array.isArray(logs), "getLogs() must return an array");
-    assert.ok(logs.every((entry) => typeof entry === "string"),
-      "every log entry must be a string");
+    assert.ok(
+      logs.every((entry) => typeof entry === "string"),
+      "every log entry must be a string"
+    );
   });
 
   test(`${prefix}: cancel() after submit() does not throw`, async () => {
@@ -195,6 +187,8 @@ function runAdapterContract(adapterName, createAdapter) {
 runAdapterContract("MockSandboxAdapter", () => new MockSandboxAdapter());
 
 runAdapterContract("AwsBatchAdapter", () => new AwsBatchAdapter({
-  batchClient: new FakeBatchClient(),
-  logsClient: new FakeLogsClient()
+  batchClient: new FakeBatchClient() as any,
+  logsClient: new FakeLogsClient() as any,
+  jobRoleArn: null,
+  executionRoleArn: null
 }));

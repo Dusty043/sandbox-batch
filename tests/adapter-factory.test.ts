@@ -51,11 +51,11 @@ test("createAdapter throws when SANDBOX_ADAPTER=aws-batch and all config is miss
 });
 
 test("createAdapter error lists each missing variable by name", () => {
-  let err;
+  let err: Error | undefined;
   try {
     createAdapter({ SANDBOX_ADAPTER: "aws-batch", AWS_REGION: "us-east-1" });
   } catch (e) {
-    err = e;
+    err = e as Error;
   }
   assert.ok(err, "should have thrown");
   assert.ok(err.message.includes("SANDBOX_AWS_BATCH_JOB_QUEUE"), err.message);
@@ -95,11 +95,11 @@ test("createAdapter throws for unknown SANDBOX_ADAPTER value", () => {
 });
 
 test("createAdapter error includes the invalid value", () => {
-  let err;
+  let err: Error | undefined;
   try {
     createAdapter({ SANDBOX_ADAPTER: "bogus-adapter" });
   } catch (e) {
-    err = e;
+    err = e as Error;
   }
   assert.ok(err, "should have thrown");
   assert.ok(err.message.includes("bogus-adapter"), err.message);

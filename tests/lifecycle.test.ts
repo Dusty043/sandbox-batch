@@ -6,13 +6,16 @@ import { InMemoryWorkloadStore } from "../src/store/in-memory-store.js";
 import { InMemoryAuditStore } from "../src/audit/audit-store.js";
 import { MockSandboxAdapter } from "../src/adapters/mock-adapter.js";
 import { defaultPolicyProfile } from "../src/policy/default-profile.js";
+import type { Actor, Project } from "../src/types.js";
 
-const actor = { id: "user_dev_001", role: "developer", team: "ai-platform" };
-const project = { id: "project-intake-os", ownerTeam: "ai-platform", sensitivity: "internal" };
+const actor: Actor = { id: "user_dev_001", role: "developer", team: "ai-platform" };
+const project: Project = { id: "project-intake-os", ownerTeam: "ai-platform", sensitivity: "internal" };
 const clock = () => new Date("2026-06-17T00:00:00.000Z");
 
-async function loadManifest(name) {
-  return JSON.parse(await readFile(new URL(`../examples/workloads/${name}`, import.meta.url), "utf8"));
+async function loadManifest(name: string): Promise<unknown> {
+  return JSON.parse(
+    await readFile(new URL(`../examples/workloads/${name}`, import.meta.url), "utf8")
+  ) as unknown;
 }
 
 function createService() {
@@ -38,7 +41,7 @@ test("syncWorkload transitions submitted to running after mock submit", async ()
   assert.equal(submitted.status, "submitted");
 
   const synced = await service.syncWorkload(submitted.workloadId);
-  assert.equal(synced.status, "running");
+  assert.equal(synced!.status, "running");
 });
 
 test("syncWorkload returns null for unknown workload", async () => {
@@ -63,8 +66,8 @@ test("syncActive advances all active workloads", async () => {
 
   const recordA = await service.getWorkload(a.workloadId);
   const recordB = await service.getWorkload(b.workloadId);
-  assert.equal(recordA.status, "running");
-  assert.equal(recordB.status, "running");
+  assert.equal(recordA!.status, "running");
+  assert.equal(recordB!.status, "running");
 });
 
 test("syncActive skips workloads without a providerExecutionId", async () => {
@@ -86,7 +89,7 @@ test("syncActive does not throw when one sync fails", async () => {
 
   const original = adapter.getStatus.bind(adapter);
   let calls = 0;
-  adapter.getStatus = async (id) => {
+  adapter.getStatus = async (id: string) => {
     if (calls++ === 0) throw new Error("provider down");
     return original(id);
   };
@@ -94,7 +97,7 @@ test("syncActive does not throw when one sync fails", async () => {
   await assert.doesNotReject(() => service.syncActive());
 
   const record = await service.getWorkload(submitted.workloadId);
-  assert.equal(record.status, "submitted");
+  assert.equal(record!.status, "submitted");
 });
 
 // --- getAudit ---
@@ -131,8 +134,8 @@ test("forceMockComplete succeeded transitions workload to succeeded", async () =
   assert.equal(result.record.status, "succeeded");
 
   const record = await service.getWorkload(submitted.workloadId);
-  assert.equal(record.status, "succeeded");
-  assert.ok(record.finishedAt);
+  assert.equal(record!.status, "succeeded");
+  assert.ok(record!.finishedAt);
 });
 
 test("forceMockComplete failed transitions workload to failed", async () => {
@@ -181,14 +184,17 @@ test("forceMockComplete returns invalid_outcome for bad outcome value", async ()
   const manifest = await loadManifest("small-job.json");
 
   const submitted = await service.submit({ actor, project, manifest });
-  const result = await service.forceMockComplete({ workloadId: submitted.workloadId, outcome: "exploded" });
+  const result = await service.forceMockComplete({
+    workloadId: submitted.workloadId,
+    outcome: "exploded" as "succeeded"
+  });
   assert.equal(result.result, "invalid_outcome");
 });
 
 test("forceMockComplete returns unsupported when adapter lacks markSucceeded", async () => {
   const { service, adapter } = createService();
-  adapter.markSucceeded = null;
-  adapter.markFailed = null;
+  (adapter as any).markSucceeded = null;
+  (adapter as any).markFailed = null;
 
   const manifest = await loadManifest("small-job.json");
   const submitted = await service.submit({ actor, project, manifest });
@@ -206,7 +212,7 @@ test("full lifecycle: submitted -> running -> succeeded with audit trail", async
   assert.equal(submitted.status, "submitted");
 
   const running = await service.syncWorkload(submitted.workloadId);
-  assert.equal(running.status, "running");
+  assert.equal(running!.status, "running");
 
   const { result, record } = await service.forceMockComplete({
     workloadId: submitted.workloadId,

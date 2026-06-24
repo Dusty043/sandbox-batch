@@ -2,6 +2,7 @@ import { MockSandboxAdapter } from "./mock-adapter.js";
 import { AwsBatchAdapter } from "./aws-batch-adapter.js";
 import { BatchClient } from "@aws-sdk/client-batch";
 import { CloudWatchLogsClient } from "@aws-sdk/client-cloudwatch-logs";
+import type { SandboxAdapter } from "../types.js";
 
 export const REQUIRED_AWS_BATCH_VARS = [
   "AWS_REGION",
@@ -12,15 +13,11 @@ export const REQUIRED_AWS_BATCH_VARS = [
   "SANDBOX_ARTIFACT_BUCKET"
 ];
 
-// Returns the names of any missing required variables. Empty array = config is valid.
-export function validateAwsBatchConfig(env) {
+export function validateAwsBatchConfig(env: NodeJS.ProcessEnv): string[] {
   return REQUIRED_AWS_BATCH_VARS.filter((name) => !env[name]);
 }
 
-// createAdapter(env) is the single entry point for adapter construction.
-// Defaults to mock — real AWS is never activated unless SANDBOX_ADAPTER=aws-batch is
-// explicitly set alongside all required config vars.
-export function createAdapter(env = process.env) {
+export function createAdapter(env: NodeJS.ProcessEnv = process.env): SandboxAdapter {
   const adapterType = env.SANDBOX_ADAPTER ?? "mock";
 
   switch (adapterType) {
@@ -38,8 +35,8 @@ export function createAdapter(env = process.env) {
       return new AwsBatchAdapter({
         batchClient: new BatchClient({ region: env.AWS_REGION }),
         logsClient: new CloudWatchLogsClient({ region: env.AWS_REGION }),
-        jobRoleArn: env.SANDBOX_AWS_BATCH_JOB_ROLE_ARN,
-        executionRoleArn: env.SANDBOX_AWS_BATCH_EXECUTION_ROLE_ARN
+        jobRoleArn: env.SANDBOX_AWS_BATCH_JOB_ROLE_ARN ?? null,
+        executionRoleArn: env.SANDBOX_AWS_BATCH_EXECUTION_ROLE_ARN ?? null
       });
     }
 

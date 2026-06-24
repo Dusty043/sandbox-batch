@@ -1,7 +1,6 @@
-// loadRuntimeConfig returns a validated struct from env.
-// This is the single source of truth for what's configured at runtime.
-// Downstream code reads config fields — not process.env directly.
-export function loadRuntimeConfig(env = process.env) {
+import type { RuntimeConfig } from "../types.js";
+
+export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig {
   const adapterType = env.SANDBOX_ADAPTER ?? "mock";
 
   if (adapterType !== "aws-batch") {

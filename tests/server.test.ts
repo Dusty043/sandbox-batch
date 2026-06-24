@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { readFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
 import { SandboxService } from "../src/sandbox-service.js";
 import { InMemoryWorkloadStore } from "../src/store/in-memory-store.js";
 import { InMemoryAuditStore } from "../src/audit/audit-store.js";
@@ -9,23 +10,24 @@ import { MockSandboxAdapter } from "../src/adapters/mock-adapter.js";
 import { defaultPolicyProfile } from "../src/policy/default-profile.js";
 import { createServer } from "../src/api/server.js";
 
-async function loadManifest(name) {
-  return JSON.parse(await readFile(new URL(`../examples/workloads/${name}`, import.meta.url), "utf8"));
+async function loadManifest(name: string): Promise<unknown> {
+  return JSON.parse(
+    await readFile(new URL(`../examples/workloads/${name}`, import.meta.url), "utf8")
+  ) as unknown;
 }
 
-function makeService(opts = {}) {
+function makeService(): SandboxService {
   return new SandboxService({
     workloadStore: new InMemoryWorkloadStore(),
     auditStore: new InMemoryAuditStore(),
     adapter: new MockSandboxAdapter(),
     policyProfile: defaultPolicyProfile,
-    clock: () => new Date("2026-06-17T00:00:00.000Z"),
-    ...opts
+    clock: () => new Date("2026-06-17T00:00:00.000Z")
   });
 }
 
-async function setupServer(serviceOpts = {}, serverOpts = {}) {
-  const service = makeService(serviceOpts);
+async function setupServer(serverOpts: { mockControlsEnabled?: boolean } = {}) {
+  const service = makeService();
   const { start, stop } = createServer({
     service,
     startPollingLoop: false,
@@ -33,24 +35,24 @@ async function setupServer(serviceOpts = {}, serverOpts = {}) {
     ...serverOpts
   });
   const server = await start(0);
-  const { port } = server.address();
+  const { port } = server.address() as AddressInfo;
   const base = `http://localhost:${port}`;
 
-  async function req(method, path, body) {
+  async function req(method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
     return new Promise((resolve, reject) => {
       const payload = body ? JSON.stringify(body) : null;
-      const options = {
+      const options: http.RequestOptions = {
         method,
         headers: {
           "content-type": "application/json",
-          ...(payload ? { "content-length": Buffer.byteLength(payload) } : {})
+          ...(payload ? { "content-length": String(Buffer.byteLength(payload)) } : {})
         }
       };
       const r = http.request(`${base}${path}`, options, (res) => {
-        const chunks = [];
-        res.on("data", (c) => chunks.push(c));
+        const chunks: Buffer[] = [];
+        res.on("data", (c: Buffer) => chunks.push(c));
         res.on("end", () => {
-          resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) });
+          resolve({ status: res.statusCode!, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) });
         });
       });
       r.on("error", reject);
@@ -212,7 +214,7 @@ test("GET /sandbox/workloads/{id}/audit returns empty array for unknown id", asy
 // --- mock controls ---
 
 test("POST /mock/succeed transitions workload to succeeded", async () => {
-  const { req, stop } = await setupServer({}, { mockControlsEnabled: true });
+  const { req, stop } = await setupServer({ mockControlsEnabled: true });
   try {
     const manifest = await loadManifest("small-job.json");
     const { body: sub } = await req("POST", "/sandbox/workloads", { manifest });
@@ -227,7 +229,7 @@ test("POST /mock/succeed transitions workload to succeeded", async () => {
 });
 
 test("POST /mock/fail transitions workload to failed", async () => {
-  const { req, stop } = await setupServer({}, { mockControlsEnabled: true });
+  const { req, stop } = await setupServer({ mockControlsEnabled: true });
   try {
     const manifest = await loadManifest("small-job.json");
     const { body: sub } = await req("POST", "/sandbox/workloads", { manifest });
@@ -241,7 +243,7 @@ test("POST /mock/fail transitions workload to failed", async () => {
 });
 
 test("POST /mock/succeed returns 404 when mock controls disabled", async () => {
-  const { req, stop } = await setupServer({}, { mockControlsEnabled: false });
+  const { req, stop } = await setupServer({ mockControlsEnabled: false });
   try {
     const manifest = await loadManifest("small-job.json");
     const { body: sub } = await req("POST", "/sandbox/workloads", { manifest });
@@ -254,7 +256,7 @@ test("POST /mock/succeed returns 404 when mock controls disabled", async () => {
 });
 
 test("POST /mock/succeed returns 404 for unknown workload", async () => {
-  const { req, stop } = await setupServer({}, { mockControlsEnabled: true });
+  const { req, stop } = await setupServer({ mockControlsEnabled: true });
   try {
     const { status } = await req("POST", "/sandbox/workloads/sw_ghost/mock/succeed");
     assert.equal(status, 404);
@@ -264,7 +266,7 @@ test("POST /mock/succeed returns 404 for unknown workload", async () => {
 });
 
 test("POST /mock/succeed returns 409 when workload has no provider execution", async () => {
-  const { req, stop } = await setupServer({}, { mockControlsEnabled: true });
+  const { req, stop } = await setupServer({ mockControlsEnabled: true });
   try {
     const manifest = await loadManifest("private-network-approval.json");
     const { body: sub } = await req("POST", "/sandbox/workloads", { manifest });
@@ -334,22 +336,21 @@ test("GET /sandbox/workloads/:id/logs returns array", async () => {
 });
 
 // Regression: ISSUE-001 — malformed JSON body returned 500 instead of 400
-// Found by /qa on 2026-06-24
 test("POST /sandbox/workloads returns 400 for malformed JSON body", async () => {
   const service = makeService();
   const { start, stop } = createServer({ service, startPollingLoop: false, startCleanupLoop: false });
   const srv = await start(0);
-  const base = `http://localhost:${srv.address().port}`;
+  const base = `http://localhost:${(srv.address() as AddressInfo).port}`;
   try {
     const malformed = "not-valid-json";
-    const { status, body } = await new Promise((resolve, reject) => {
+    const { status, body } = await new Promise<{ status: number; body: any }>((resolve, reject) => {
       const r = http.request(`${base}/sandbox/workloads`, {
         method: "POST",
-        headers: { "content-type": "application/json", "content-length": Buffer.byteLength(malformed) }
+        headers: { "content-type": "application/json", "content-length": String(Buffer.byteLength(malformed)) }
       }, (res) => {
-        const chunks = [];
-        res.on("data", (c) => chunks.push(c));
-        res.on("end", () => resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) }));
+        const chunks: Buffer[] = [];
+        res.on("data", (c: Buffer) => chunks.push(c));
+        res.on("end", () => resolve({ status: res.statusCode!, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) }));
       });
       r.on("error", reject);
       r.write(malformed);
@@ -365,7 +366,7 @@ test("POST /sandbox/workloads returns 400 for malformed JSON body", async () => 
 // --- full HTTP lifecycle flow ---
 
 test("full HTTP flow: submit -> sync -> mock/succeed with audit", async () => {
-  const { req, stop } = await setupServer({}, { mockControlsEnabled: true });
+  const { req, stop } = await setupServer({ mockControlsEnabled: true });
   try {
     const manifest = await loadManifest("small-job.json");
 
@@ -380,7 +381,7 @@ test("full HTTP flow: submit -> sync -> mock/succeed with audit", async () => {
     assert.equal(completed.record.status, "succeeded");
 
     const { body: audit } = await req("GET", `/sandbox/workloads/${sub.workloadId}/audit`);
-    const types = audit.events.map((e) => e.type);
+    const types = audit.events.map((e: any) => e.type);
     assert.ok(types.includes("SANDBOX_WORKLOAD_SUBMITTED"));
     assert.ok(types.includes("SANDBOX_EXECUTION_PLANNED"));
     assert.ok(types.includes("SANDBOX_WORKLOAD_PROVIDER_SUBMITTED"));

@@ -6,18 +6,19 @@ import { InMemoryWorkloadStore } from "../src/store/in-memory-store.js";
 import { InMemoryAuditStore } from "../src/audit/audit-store.js";
 import { MockSandboxAdapter } from "../src/adapters/mock-adapter.js";
 import { defaultPolicyProfile } from "../src/policy/default-profile.js";
+import type { Actor, Project } from "../src/types.js";
 
-const actor = { id: "user_dev_001", role: "developer", team: "ai-platform" };
-const project = { id: "project-intake-os", ownerTeam: "ai-platform", sensitivity: "internal" };
+const actor: Actor = { id: "user_dev_001", role: "developer", team: "ai-platform" };
+const project: Project = { id: "project-intake-os", ownerTeam: "ai-platform", sensitivity: "internal" };
 const clock = () => new Date("2026-06-17T00:00:00.000Z");
 
-async function loadManifest(name) {
+async function loadManifest(name: string): Promise<unknown> {
   return JSON.parse(
     await readFile(new URL(`../examples/workloads/${name}`, import.meta.url), "utf8")
-  );
+  ) as unknown;
 }
 
-function createService(clockOverride) {
+function createService(clockOverride?: () => Date) {
   const auditStore = new InMemoryAuditStore();
   const adapter = new MockSandboxAdapter();
   const service = new SandboxService({
@@ -30,7 +31,7 @@ function createService(clockOverride) {
   return { service, auditStore, adapter };
 }
 
-async function countAuditEvents(service, workloadId, type) {
+async function countAuditEvents(service: SandboxService, workloadId: string, type: string): Promise<number> {
   const events = await service.getAudit(workloadId);
   return events.filter((e) => e.type === type).length;
 }
@@ -43,13 +44,12 @@ test("transition: planned → submitted on adapter.submit()", async () => {
 
   const result = await service.submit({ actor, project, manifest });
 
-  // Service creates the record as "planned" then updates to "submitted" after adapter.submit()
   assert.equal(result.status, "submitted");
   assert.equal(result.result, "allow");
 
   const record = await service.getWorkload(result.workloadId);
-  assert.equal(record.status, "submitted");
-  assert.ok(record.providerExecutionId, "providerExecutionId must be set after submit");
+  assert.equal(record!.status, "submitted");
+  assert.ok(record!.providerExecutionId, "providerExecutionId must be set after submit");
 });
 
 // --- submitted → running ---
@@ -61,9 +61,8 @@ test("transition: submitted → running on syncStatus (provider reports running)
   const submitted = await service.submit({ actor, project, manifest });
   assert.equal(submitted.status, "submitted");
 
-  // Mock adapter immediately reports "running" after submit
   const synced = await service.syncWorkload(submitted.workloadId);
-  assert.equal(synced.status, "running");
+  assert.equal(synced!.status, "running");
 });
 
 // --- running → succeeded ---
@@ -73,7 +72,7 @@ test("transition: running → succeeded via forceMockComplete", async () => {
   const manifest = await loadManifest("small-job.json");
 
   const submitted = await service.submit({ actor, project, manifest });
-  await service.syncWorkload(submitted.workloadId); // submitted → running
+  await service.syncWorkload(submitted.workloadId);
 
   const { result, record } = await service.forceMockComplete({
     workloadId: submitted.workloadId,
@@ -92,7 +91,7 @@ test("transition: running → failed via forceMockComplete", async () => {
   const manifest = await loadManifest("small-job.json");
 
   const submitted = await service.submit({ actor, project, manifest });
-  await service.syncWorkload(submitted.workloadId); // submitted → running
+  await service.syncWorkload(submitted.workloadId);
 
   const { result, record } = await service.forceMockComplete({
     workloadId: submitted.workloadId,
@@ -127,10 +126,10 @@ test("transition: running → cancelled on cancel()", async () => {
   const manifest = await loadManifest("small-job.json");
 
   const submitted = await service.submit({ actor, project, manifest });
-  await service.syncWorkload(submitted.workloadId); // submitted → running
+  await service.syncWorkload(submitted.workloadId);
 
   const record = await service.getWorkload(submitted.workloadId);
-  assert.equal(record.status, "running");
+  assert.equal(record!.status, "running");
 
   const cancelled = await service.cancel({ actor, workloadId: submitted.workloadId });
   assert.equal(cancelled.result, "cancelled");
@@ -166,11 +165,11 @@ test("transition: running → expired on cleanupExpired()", async () => {
 
   const { service } = createService(pastClock);
   const submitted = await service.submit({ actor, project, manifest });
-  service.clock = pastClock; // keep clock in past for syncWorkload
-  await service.syncWorkload(submitted.workloadId); // submitted → running
+  service.clock = pastClock;
+  await service.syncWorkload(submitted.workloadId);
 
   const record = await service.getWorkload(submitted.workloadId);
-  assert.equal(record.status, "running");
+  assert.equal(record!.status, "running");
 
   service.clock = futureClock;
   const cleaned = await service.cleanupExpired();
@@ -186,13 +185,11 @@ test("syncStatus is a no-op when provider status has not changed", async () => {
   const manifest = await loadManifest("small-job.json");
 
   const submitted = await service.submit({ actor, project, manifest });
-  // First sync: submitted → running (emits SANDBOX_WORKLOAD_STATUS_SYNCED)
   await service.syncWorkload(submitted.workloadId);
   const afterFirstSync = await countAuditEvents(service, submitted.workloadId, "SANDBOX_WORKLOAD_STATUS_SYNCED");
 
-  // Second sync: still running — no status change, no new audit event
   const record = await service.syncWorkload(submitted.workloadId);
-  assert.equal(record.status, "running");
+  assert.equal(record!.status, "running");
 
   const afterSecondSync = await countAuditEvents(service, submitted.workloadId, "SANDBOX_WORKLOAD_STATUS_SYNCED");
   assert.equal(afterSecondSync, afterFirstSync, "no new SANDBOX_WORKLOAD_STATUS_SYNCED event should be emitted on no-op sync");

@@ -5,12 +5,15 @@ import { SandboxService } from "../src/sandbox-service.js";
 import { InMemoryWorkloadStore } from "../src/store/in-memory-store.js";
 import { InMemoryAuditStore } from "../src/audit/audit-store.js";
 import { MockSandboxAdapter } from "../src/adapters/mock-adapter.js";
+import type { Actor, Project } from "../src/types.js";
 
-const actor = { id: "user_dev_001", role: "developer", team: "ai-platform" };
-const project = { id: "project-intake-os", ownerTeam: "ai-platform", sensitivity: "internal" };
+const actor: Actor = { id: "user_dev_001", role: "developer", team: "ai-platform" };
+const project: Project = { id: "project-intake-os", ownerTeam: "ai-platform", sensitivity: "internal" };
 
-async function loadManifest(name) {
-  return JSON.parse(await readFile(new URL(`../examples/workloads/${name}`, import.meta.url), "utf8"));
+async function loadManifest(name: string): Promise<unknown> {
+  return JSON.parse(
+    await readFile(new URL(`../examples/workloads/${name}`, import.meta.url), "utf8")
+  ) as unknown;
 }
 
 function createService() {
@@ -36,7 +39,7 @@ test("submit allowed workload creates record and provider execution", async () =
   assert.ok(result.providerExecutionId.startsWith("mock:"));
 
   const record = await service.getWorkload(result.workloadId);
-  assert.equal(record.status, "submitted");
+  assert.equal(record!.status, "submitted");
 
   const auditEvents = await auditStore.list({ workloadId: result.workloadId });
   assert.ok(auditEvents.some((event) => event.type === "SANDBOX_EXECUTION_PLANNED"));
@@ -69,8 +72,8 @@ test("policy mutations auto-apply then submit", async () => {
   const result = await service.submit({ actor, project, manifest });
 
   assert.equal(result.result, "allow");
-  assert.equal(result.record.manifestJson.spec.lifecycle.ttlHours, 24);
-  assert.equal(result.record.manifestJson.spec.logs.retentionDays, 14);
+  assert.equal(result.record.manifestJson!.spec.lifecycle.ttlHours, 24);
+  assert.equal(result.record.manifestJson!.spec.logs.retentionDays, 14);
 });
 
 test("cancel allowed workload updates status", async () => {

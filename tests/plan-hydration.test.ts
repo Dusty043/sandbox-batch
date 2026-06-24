@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { hydratePlan } from "../src/planner/plan-hydrator.js";
+import type { ExecutionPlan, RuntimeConfig } from "../src/types.js";
 
-const BASE_PLAN = {
+const BASE_PLAN: ExecutionPlan = {
   workloadId: "sw_testplan0001",
   lane: "aws-batch",
   queueName: "sandbox-dev-tiny",
@@ -21,7 +22,7 @@ const BASE_PLAN = {
   tags: { ManagedBy: "sandbox-execution-layer", SandboxWorkloadId: "sw_testplan0001" }
 };
 
-const AWS_CONFIG = {
+const AWS_CONFIG: RuntimeConfig = {
   adapterType: "aws-batch",
   aws: {
     region: "ap-southeast-1",

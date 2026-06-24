@@ -1,7 +1,18 @@
+import type { Actor, Manifest, ManifestPatch, PolicyDecision, PolicyOutcome, PolicyProfile, PolicyResult, Project } from "../types.js";
 import { applyManifestPatches } from "../domain/manifest.js";
 import { defaultPolicyProfile } from "./default-profile.js";
 
-export function evaluateSandboxPolicies({ actor, project, manifest, profile = defaultPolicyProfile }) {
+export function evaluateSandboxPolicies({
+  actor,
+  project,
+  manifest,
+  profile = defaultPolicyProfile
+}: {
+  actor: Actor;
+  project: Project;
+  manifest: Manifest;
+  profile?: PolicyProfile;
+}): PolicyDecision {
   const policyResults = [
     actorMustBelongToProjectPolicy({ actor, project }),
     workloadTypePolicy({ manifest, profile }),
@@ -11,14 +22,14 @@ export function evaluateSandboxPolicies({ actor, project, manifest, profile = de
     persistencePolicy({ manifest, profile }),
     lifecyclePolicy({ manifest, profile }),
     retentionPolicy({ manifest, profile }),
-    secretPolicy({ manifest, profile }),
-    containerSafetyPolicy({ manifest, profile })
+    secretPolicy({ manifest }),
+    containerSafetyPolicy({ manifest })
   ];
 
   return combinePolicyResults(policyResults);
 }
 
-export function combinePolicyResults(policyResults) {
+export function combinePolicyResults(policyResults: PolicyResult[]): PolicyDecision {
   const denies = policyResults.filter((entry) => entry.result === "deny");
   if (denies.length > 0) {
     return {
@@ -57,14 +68,14 @@ export function combinePolicyResults(policyResults) {
   };
 }
 
-export function applyPolicyMutations(manifest, decision) {
+export function applyPolicyMutations(manifest: Manifest, decision: PolicyDecision): Manifest {
   if (!decision.patches || decision.patches.length === 0) {
     return manifest;
   }
   return applyManifestPatches(manifest, decision.patches);
 }
 
-function actorMustBelongToProjectPolicy({ actor, project }) {
+function actorMustBelongToProjectPolicy({ actor, project }: { actor: Actor; project: Project }): PolicyResult {
   if (actor.role === "platform_admin") {
     return allow("actorMustBelongToProjectPolicy");
   }
@@ -78,7 +89,7 @@ function actorMustBelongToProjectPolicy({ actor, project }) {
   return allow("actorMustBelongToProjectPolicy");
 }
 
-function workloadTypePolicy({ manifest, profile }) {
+function workloadTypePolicy({ manifest, profile }: { manifest: Manifest; profile: PolicyProfile }): PolicyResult {
   const type = manifest.spec.type;
   if (profile.hardDeny.workloadTypes.includes(type)) {
     return deny("workloadTypePolicy", [
@@ -95,7 +106,7 @@ function workloadTypePolicy({ manifest, profile }) {
   return allow("workloadTypePolicy");
 }
 
-function imagePolicy({ manifest, profile }) {
+function imagePolicy({ manifest, profile }: { manifest: Manifest; profile: PolicyProfile }): PolicyResult {
   const imageUri = manifest.spec.image.uri;
   const allowed = profile.allowedImagePrefixes.some((prefix) => imageUri.startsWith(prefix));
 
@@ -114,7 +125,7 @@ function imagePolicy({ manifest, profile }) {
   return allow("imagePolicy");
 }
 
-function resourcePresetPolicy({ manifest, profile }) {
+function resourcePresetPolicy({ manifest, profile }: { manifest: Manifest; profile: PolicyProfile }): PolicyResult {
   const preset = manifest.spec.resources.preset;
 
   if (profile.hardDeny.resourcePresets.includes(preset)) {
@@ -138,7 +149,7 @@ function resourcePresetPolicy({ manifest, profile }) {
   return allow("resourcePresetPolicy");
 }
 
-function networkPolicy({ manifest, profile }) {
+function networkPolicy({ manifest, profile }: { manifest: Manifest; profile: PolicyProfile }): PolicyResult {
   const exposure = manifest.spec.network.exposure;
 
   if (profile.hardDeny.networkExposures.includes(exposure)) {
@@ -162,7 +173,7 @@ function networkPolicy({ manifest, profile }) {
   return allow("networkPolicy");
 }
 
-function persistencePolicy({ manifest, profile }) {
+function persistencePolicy({ manifest, profile }: { manifest: Manifest; profile: PolicyProfile }): PolicyResult {
   const mode = manifest.spec.persistence.mode;
 
   if (profile.hardDeny.persistenceModes.includes(mode)) {
@@ -180,9 +191,9 @@ function persistencePolicy({ manifest, profile }) {
   return allow("persistencePolicy");
 }
 
-function lifecyclePolicy({ manifest, profile }) {
-  const patches = [];
-  const reasons = [];
+function lifecyclePolicy({ manifest, profile }: { manifest: Manifest; profile: PolicyProfile }): PolicyResult {
+  const patches: ManifestPatch[] = [];
+  const reasons: string[] = [];
   const ttlHours = manifest.spec.lifecycle.ttlHours;
   const maxRuntimeMinutes = manifest.spec.lifecycle.maxRuntimeMinutes;
   const retryAttempts = manifest.spec.lifecycle.retryAttempts;
@@ -233,9 +244,9 @@ function lifecyclePolicy({ manifest, profile }) {
   return allow("lifecyclePolicy");
 }
 
-function retentionPolicy({ manifest, profile }) {
-  const patches = [];
-  const reasons = [];
+function retentionPolicy({ manifest, profile }: { manifest: Manifest; profile: PolicyProfile }): PolicyResult {
+  const patches: ManifestPatch[] = [];
+  const reasons: string[] = [];
   const artifactRetentionDays = manifest.spec.artifacts.retentionDays;
   const logRetentionDays = manifest.spec.logs.retentionDays;
 
@@ -264,9 +275,9 @@ function retentionPolicy({ manifest, profile }) {
   return allow("retentionPolicy");
 }
 
-function secretPolicy({ manifest }) {
+function secretPolicy({ manifest }: { manifest: Manifest }): PolicyResult {
   const env = manifest.spec.env ?? {};
-  const rawSecretFindings = [];
+  const rawSecretFindings: string[] = [];
 
   for (const [key, value] of Object.entries(env)) {
     if (looksLikeSecretKey(key) || looksLikeSecretValue(value)) {
@@ -289,8 +300,8 @@ function secretPolicy({ manifest }) {
   return allow("secretPolicy");
 }
 
-function containerSafetyPolicy({ manifest }) {
-  const unsafe = [];
+function containerSafetyPolicy({ manifest }: { manifest: Manifest }): PolicyResult {
+  const unsafe: string[] = [];
 
   if (manifest.spec.privileged === true) {
     unsafe.push("privileged containers are not allowed");
@@ -307,26 +318,26 @@ function containerSafetyPolicy({ manifest }) {
   return allow("containerSafetyPolicy");
 }
 
-function looksLikeSecretKey(key) {
+function looksLikeSecretKey(key: string): boolean {
   return /(SECRET|PASSWORD|TOKEN|PRIVATE_KEY|API_KEY|ACCESS_KEY)/i.test(key);
 }
 
-function looksLikeSecretValue(value) {
+function looksLikeSecretValue(value: string): boolean {
   return /^(sk-|AKIA|ghp_|xox[baprs]-)/.test(value);
 }
 
-function allow(policy) {
+function allow(policy: string): PolicyResult {
   return { policy, result: "allow", reasons: [], patches: [] };
 }
 
-function deny(policy, reasons) {
+function deny(policy: string, reasons: string[]): PolicyResult {
   return { policy, result: "deny", reasons, patches: [] };
 }
 
-function requiresApproval(policy, reasons) {
+function requiresApproval(policy: string, reasons: string[]): PolicyResult {
   return { policy, result: "requires_approval", reasons, patches: [] };
 }
 
-function mutate(policy, reasons, patches) {
+function mutate(policy: string, reasons: string[], patches: ManifestPatch[]): PolicyResult {
   return { policy, result: "mutate", reasons, patches };
 }

@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { validateAndNormalizeManifest } from "../src/domain/manifest.js";
 import { buildExecutionPlan, RESOURCE_PRESETS } from "../src/planner/execution-plan.js";
+import type { ExecutionPlan, ResourcePreset } from "../src/types.js";
 
-const REQUIRED_PLAN_KEYS = [
+const REQUIRED_PLAN_KEYS: (keyof ExecutionPlan)[] = [
   "workloadId", "lane", "queueName", "imageUri", "command",
   "resources", "environment", "secrets", "network",
   "logs", "artifacts", "lifecycle", "tags"
@@ -20,26 +21,27 @@ const NOW = new Date("2026-06-17T00:00:00.000Z");
 const ACTOR = { id: "user_fixture", role: "developer", team: "ai-platform" };
 const PROJECT = { id: "project-fixture", ownerTeam: "ai-platform" };
 
-async function buildPlanForPreset(preset) {
+async function buildPlanForPreset(preset: ResourcePreset): Promise<ExecutionPlan> {
   const raw = JSON.parse(
     await readFile(new URL("../examples/workloads/small-job.json", import.meta.url), "utf8")
+  ) as unknown;
+  const overridden = JSON.parse(JSON.stringify(raw)) as Record<string, unknown>;
+  (overridden.spec as Record<string, unknown>).resources = { preset };
+
+  const result = validateAndNormalizeManifest(overridden);
+  assert.ok(
+    result.ok,
+    `Manifest validation failed for preset "${preset}": ${JSON.stringify(result.ok ? [] : result.errors)}`
   );
-  // Deep-copy then override preset — never mutate the source fixture
-  const overridden = JSON.parse(JSON.stringify(raw));
-  overridden.spec.resources.preset = preset;
-
-  const { ok, manifest, errors } = validateAndNormalizeManifest(overridden);
-  assert.ok(ok, `Manifest validation failed for preset "${preset}": ${JSON.stringify(errors)}`);
-
-  return buildExecutionPlan({ workloadId: WORKLOAD_ID, actor: ACTOR, project: PROJECT, manifest, now: NOW });
+  if (!result.ok) throw new Error();
+  return buildExecutionPlan({ workloadId: WORKLOAD_ID, actor: ACTOR, project: PROJECT, manifest: result.manifest, now: NOW });
 }
 
 // --- shape tests (run for each preset) ---
 
-for (const preset of ["tiny", "small", "medium"]) {
+for (const preset of ["tiny", "small", "medium"] as ResourcePreset[]) {
   test(`execution plan shape is complete for preset "${preset}"`, async () => {
     const plan = await buildPlanForPreset(preset);
-
     for (const key of REQUIRED_PLAN_KEYS) {
       assert.ok(key in plan, `plan is missing key: ${key}`);
     }
@@ -47,7 +49,6 @@ for (const preset of ["tiny", "small", "medium"]) {
 
   test(`required tags are present and truthy for preset "${preset}"`, async () => {
     const plan = await buildPlanForPreset(preset);
-
     for (const tag of REQUIRED_TAGS) {
       assert.ok(plan.tags[tag], `tag "${tag}" is missing or falsy`);
     }

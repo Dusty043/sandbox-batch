@@ -1,7 +1,6 @@
-// hydratePlan returns a new plan with runtime config values applied.
-// For mock (config.aws === null), the source plan is returned unchanged.
-// This is a pure function — it never mutates the source plan.
-export function hydratePlan(plan, config) {
+import type { ExecutionPlan, RuntimeConfig } from "../types.js";
+
+export function hydratePlan(plan: ExecutionPlan, config: RuntimeConfig | null | undefined): ExecutionPlan {
   if (!config?.aws) return plan;
 
   const { batchJobQueue, logGroup, artifactBucket } = config.aws;

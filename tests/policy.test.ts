@@ -3,14 +3,18 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { validateAndNormalizeManifest } from "../src/domain/manifest.js";
 import { evaluateSandboxPolicies } from "../src/policy/engine.js";
+import type { Actor, Project, Manifest } from "../src/types.js";
 
-const actor = { id: "user_dev_001", role: "developer", team: "ai-platform" };
-const project = { id: "project-intake-os", ownerTeam: "ai-platform", sensitivity: "internal" };
+const actor: Actor = { id: "user_dev_001", role: "developer", team: "ai-platform" };
+const project: Project = { id: "project-intake-os", ownerTeam: "ai-platform", sensitivity: "internal" };
 
-async function loadManifest(name) {
-  const raw = JSON.parse(await readFile(new URL(`../examples/workloads/${name}`, import.meta.url), "utf8"));
+async function loadManifest(name: string): Promise<Manifest> {
+  const raw = JSON.parse(
+    await readFile(new URL(`../examples/workloads/${name}`, import.meta.url), "utf8")
+  ) as unknown;
   const validation = validateAndNormalizeManifest(raw);
   assert.equal(validation.ok, true);
+  if (!validation.ok) throw new Error("fixture validation failed");
   return validation.manifest;
 }
 
@@ -52,12 +56,16 @@ test("smoke job is allowed through policy", async () => {
   const manifest = await loadManifest("smoke-job.json");
   const decision = evaluateSandboxPolicies({ actor, project, manifest });
 
-  assert.equal(decision.result, "allow", `expected allow, got: ${decision.result} — ${decision.reasons.join("; ")}`);
+  assert.equal(
+    decision.result,
+    "allow",
+    `expected allow, got: ${decision.result} — ${decision.reasons.join("; ")}`
+  );
 });
 
 test("actor outside project owner team is denied", async () => {
   const manifest = await loadManifest("small-job.json");
-  const outsider = { id: "user_other", role: "developer", team: "other-team" };
+  const outsider: Actor = { id: "user_other", role: "developer", team: "other-team" };
   const decision = evaluateSandboxPolicies({ actor: outsider, project, manifest });
 
   assert.equal(decision.result, "deny");

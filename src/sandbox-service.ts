@@ -1,3 +1,17 @@
+import type {
+  Actor,
+  AuditStore,
+  ExecutionPlan,
+  Manifest,
+  PolicyDecision,
+  PolicyProfile,
+  Project,
+  RuntimeConfig,
+  SandboxAdapter,
+  WorkloadRecord,
+  WorkloadStatus,
+  WorkloadStore
+} from "./types.js";
 import { validateAndNormalizeManifest } from "./domain/manifest.js";
 import { evaluateSandboxPolicies, applyPolicyMutations } from "./policy/engine.js";
 import { buildExecutionPlan, authorizeExecutionPlan } from "./planner/execution-plan.js";
@@ -5,15 +19,38 @@ import { hydratePlan } from "./planner/plan-hydrator.js";
 import { createWorkloadId } from "./util/id.js";
 import { addHours } from "./util/time.js";
 
-const ACTIVE_STATUSES = ["submitted", "planned", "running"];
+const ACTIVE_STATUSES: WorkloadStatus[] = ["submitted", "planned", "running"];
 
 // Terminal statuses cannot be overwritten by a sync call.
 // If the provider reports a different status for a terminal workload,
 // the service layer ignores it — the sandbox decision stands.
-const TERMINAL_STATUSES = new Set(["succeeded", "failed", "cancelled", "expired", "policy_denied"]);
+const TERMINAL_STATUSES = new Set<WorkloadStatus>(["succeeded", "failed", "cancelled", "expired", "policy_denied"]);
+
+interface SandboxServiceOptions {
+  workloadStore: WorkloadStore;
+  auditStore: AuditStore;
+  adapter: SandboxAdapter;
+  policyProfile?: PolicyProfile;
+  clock?: () => Date;
+  config?: RuntimeConfig | null;
+}
 
 export class SandboxService {
-  constructor({ workloadStore, auditStore, adapter, policyProfile, clock = () => new Date(), config = null }) {
+  private workloadStore: WorkloadStore;
+  private auditStore: AuditStore;
+  private adapter: SandboxAdapter;
+  private policyProfile: PolicyProfile | undefined;
+  public clock: () => Date;
+  private config: RuntimeConfig | null;
+
+  constructor({
+    workloadStore,
+    auditStore,
+    adapter,
+    policyProfile,
+    clock = () => new Date(),
+    config = null
+  }: SandboxServiceOptions) {
     this.workloadStore = workloadStore;
     this.auditStore = auditStore;
     this.adapter = adapter;
@@ -22,11 +59,11 @@ export class SandboxService {
     this.config = config;
   }
 
-  async dryRun({ actor, project, manifest: rawManifest }) {
+  async dryRun({ actor, project, manifest: rawManifest }: { actor: Actor; project: Project; manifest: unknown }) {
     const validation = validateAndNormalizeManifest(rawManifest);
     if (!validation.ok) {
       return {
-        result: "invalid",
+        result: "invalid" as const,
         validationErrors: validation.errors
       };
     }
@@ -65,7 +102,17 @@ export class SandboxService {
     };
   }
 
-  async submit({ actor, project, manifest: rawManifest, autoApplyMutations = true }) {
+  async submit({
+    actor,
+    project,
+    manifest: rawManifest,
+    autoApplyMutations = true
+  }: {
+    actor: Actor;
+    project: Project;
+    manifest: unknown;
+    autoApplyMutations?: boolean;
+  }) {
     const workloadId = createWorkloadId();
     const now = this.clock();
 
@@ -83,12 +130,13 @@ export class SandboxService {
         workloadId,
         actor,
         project,
-        rawManifest,
+        rawManifest: null,
         status: "policy_denied",
         policyDecision: {
           result: "deny",
-          reasons: validation.errors.map((error) => `${error.path}: ${error.message}`),
-          validationErrors: validation.errors
+          reasons: validation.errors.map((e) => `${e.path}: ${e.message}`),
+          patches: [],
+          policyResults: []
         },
         now
       });
@@ -104,13 +152,13 @@ export class SandboxService {
       return {
         workloadId,
         status: record.status,
-        result: "invalid",
+        result: "invalid" as const,
         validationErrors: validation.errors,
         record
       };
     }
 
-    let manifest = validation.manifest;
+    let manifest: Manifest = validation.manifest;
     let policyDecision = evaluateSandboxPolicies({
       actor,
       project,
@@ -175,14 +223,14 @@ export class SandboxService {
       return {
         workloadId,
         status: record.status,
-        result: "deny",
+        result: "deny" as const,
         policyDecision,
         record
       };
     }
 
     if (policyDecision.result === "requires_approval" || policyDecision.result === "mutate") {
-      const status = policyDecision.result === "requires_approval" ? "pending_approval" : "policy_mutation_required";
+      const status: WorkloadStatus = policyDecision.result === "requires_approval" ? "pending_approval" : "policy_mutation_required";
       const record = await this.createTerminalRecord({
         workloadId,
         actor,
@@ -223,7 +271,7 @@ export class SandboxService {
         project,
         rawManifest: manifest,
         status: "policy_denied",
-        policyDecision: planDecision,
+        policyDecision: planDecision as unknown as PolicyDecision,
         executionPlan,
         now
       });
@@ -239,7 +287,7 @@ export class SandboxService {
       return {
         workloadId,
         status: record.status,
-        result: "deny",
+        result: "deny" as const,
         policyDecision: planDecision,
         executionPlan,
         record
@@ -295,7 +343,7 @@ export class SandboxService {
     return {
       workloadId,
       status: submitted.status,
-      result: "allow",
+      result: "allow" as const,
       policyDecision,
       executionPlan,
       providerExecutionId: submission.providerExecutionId,
@@ -303,23 +351,23 @@ export class SandboxService {
     };
   }
 
-  async getWorkload(id) {
+  async getWorkload(id: string): Promise<WorkloadRecord | null> {
     return this.workloadStore.get(id);
   }
 
-  async listWorkloads(filter = {}) {
+  async listWorkloads(filter = {}): Promise<WorkloadRecord[]> {
     return this.workloadStore.list(filter);
   }
 
-  async cancel({ actor, workloadId }) {
+  async cancel({ actor, workloadId }: { actor: Actor; workloadId: string }) {
     const record = await this.workloadStore.get(workloadId);
     if (!record) {
-      return { result: "not_found" };
+      return { result: "not_found" as const };
     }
 
     if (!canCancel(actor, record)) {
       return {
-        result: "deny",
+        result: "deny" as const,
         reasons: ["Actor cannot cancel this workload."]
       };
     }
@@ -342,12 +390,12 @@ export class SandboxService {
     });
 
     return {
-      result: "cancelled",
+      result: "cancelled" as const,
       record: cancelled
     };
   }
 
-  async syncStatus(workloadId) {
+  async syncStatus(workloadId: string): Promise<WorkloadRecord | null> {
     const record = await this.workloadStore.get(workloadId);
     if (!record || !record.providerExecutionId) {
       return record;
@@ -356,7 +404,7 @@ export class SandboxService {
     if (TERMINAL_STATUSES.has(record.status)) return record;
 
     const providerStatus = await this.adapter.getStatus(record.providerExecutionId);
-    const mapped = mapProviderStatus(providerStatus);
+    const mapped = mapProviderStatus(providerStatus) as WorkloadStatus;
 
     if (mapped !== record.status) {
       await this.auditStore.append({
@@ -370,14 +418,14 @@ export class SandboxService {
       return this.workloadStore.update(workloadId, {
         status: mapped,
         startedAt: mapped === "running" && !record.startedAt ? this.clock().toISOString() : record.startedAt,
-        finishedAt: ["succeeded", "failed", "cancelled"].includes(mapped) ? this.clock().toISOString() : record.finishedAt
+        finishedAt: (["succeeded", "failed", "cancelled"] as WorkloadStatus[]).includes(mapped) ? this.clock().toISOString() : record.finishedAt
       });
     }
 
     return record;
   }
 
-  async getLogs(workloadId) {
+  async getLogs(workloadId: string): Promise<string[]> {
     const record = await this.workloadStore.get(workloadId);
     if (!record || !record.providerExecutionId) {
       return [];
@@ -385,24 +433,24 @@ export class SandboxService {
     return this.adapter.getLogs(record.providerExecutionId);
   }
 
-  async getAudit(workloadId) {
+  async getAudit(workloadId: string) {
     return this.auditStore.list({ workloadId });
   }
 
-  async syncWorkload(workloadId) {
+  async syncWorkload(workloadId: string): Promise<WorkloadRecord | null> {
     return this.syncStatus(workloadId);
   }
 
-  async syncActive() {
+  async syncActive(): Promise<WorkloadRecord[]> {
     const all = await this.workloadStore.list({});
     const active = all.filter(
       (record) => ACTIVE_STATUSES.includes(record.status) && record.providerExecutionId
     );
-    const results = [];
+    const results: WorkloadRecord[] = [];
     for (const record of active) {
       try {
         const updated = await this.syncStatus(record.id);
-        results.push(updated);
+        if (updated) results.push(updated);
       } catch (err) {
         console.error(`syncActive: failed to sync workload ${record.id}:`, err);
       }
@@ -410,29 +458,38 @@ export class SandboxService {
     return results;
   }
 
-  async forceMockComplete({ workloadId, outcome, reason }) {
+  async forceMockComplete({
+    workloadId,
+    outcome,
+    reason
+  }: {
+    workloadId: string;
+    outcome: string;
+    reason?: string;
+  }) {
     if (outcome !== "succeeded" && outcome !== "failed") {
-      return { result: "invalid_outcome" };
+      return { result: "invalid_outcome" as const };
     }
     const record = await this.workloadStore.get(workloadId);
-    if (!record) return { result: "not_found" };
-    if (!record.providerExecutionId) return { result: "not_running" };
-    if (typeof this.adapter.markSucceeded !== "function") return { result: "unsupported" };
+    if (!record) return { result: "not_found" as const };
+    if (!record.providerExecutionId) return { result: "not_running" as const };
+    const mockAdapter = this.adapter as { markSucceeded?: (id: string) => Promise<void>; markFailed?: (id: string, reason?: string) => Promise<void> };
+    if (typeof mockAdapter.markSucceeded !== "function") return { result: "unsupported" as const };
 
     if (outcome === "succeeded") {
-      await this.adapter.markSucceeded(record.providerExecutionId);
+      await mockAdapter.markSucceeded(record.providerExecutionId);
     } else {
-      await this.adapter.markFailed(record.providerExecutionId, reason);
+      await mockAdapter.markFailed!(record.providerExecutionId, reason);
     }
 
     const updated = await this.syncStatus(workloadId);
-    return { result: "ok", record: updated };
+    return { result: "ok" as const, record: updated };
   }
 
-  async cleanupExpired() {
+  async cleanupExpired(): Promise<WorkloadRecord[]> {
     const now = this.clock();
     const expired = await this.workloadStore.findExpiredActive(now);
-    const results = [];
+    const results: WorkloadRecord[] = [];
 
     for (const record of expired) {
       if (record.providerExecutionId) {
@@ -458,7 +515,25 @@ export class SandboxService {
     return results;
   }
 
-  async createTerminalRecord({ workloadId, actor, project, rawManifest, status, policyDecision, executionPlan, now }) {
+  private async createTerminalRecord({
+    workloadId,
+    actor,
+    project,
+    rawManifest,
+    status,
+    policyDecision,
+    executionPlan,
+    now
+  }: {
+    workloadId: string;
+    actor: Actor;
+    project: Project;
+    rawManifest: Manifest | null;
+    status: WorkloadStatus;
+    policyDecision: PolicyDecision;
+    executionPlan?: ExecutionPlan;
+    now: Date;
+  }): Promise<WorkloadRecord> {
     const expiresAt = addHours(now, 1).toISOString();
     return this.workloadStore.create({
       id: workloadId,
@@ -483,15 +558,14 @@ export class SandboxService {
   }
 }
 
-function canCancel(actor, record) {
+function canCancel(actor: Actor, record: WorkloadRecord): boolean {
   if (actor.role === "platform_admin") return true;
   if (actor.role === "maintainer" && actor.team === record.owner) return true;
   return actor.id === record.actorId;
 }
 
-export function mapProviderStatus(providerStatus) {
+export function mapProviderStatus(providerStatus: string | undefined): string {
   switch (providerStatus) {
-    // AWS Batch uppercase statuses
     case "STARTING":
     case "RUNNING":
     case "running":

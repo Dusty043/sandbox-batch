@@ -5,47 +5,43 @@ import { SandboxService } from "../src/sandbox-service.js";
 import { InMemoryWorkloadStore } from "../src/store/in-memory-store.js";
 import { InMemoryAuditStore } from "../src/audit/audit-store.js";
 import { defaultPolicyProfile } from "../src/policy/default-profile.js";
+import type { Actor, Project, ExecutionPlan, SubmitResult, SandboxAdapter } from "../src/types.js";
 
-const actor = { id: "user_dev_001", role: "developer", team: "ai-platform" };
-const project = { id: "project-intake-os", ownerTeam: "ai-platform", sensitivity: "internal" };
+const actor: Actor = { id: "user_dev_001", role: "developer", team: "ai-platform" };
+const project: Project = { id: "project-intake-os", ownerTeam: "ai-platform", sensitivity: "internal" };
 
-// InjectableAdapter lets tests control exactly what getStatus() returns,
-// independent of the workload's actual service-layer status.
-// This lets us prove the guard blocks without relying on mock internals.
-class InjectableAdapter {
-  constructor() {
-    this._counter = 0;
-    this._getStatusResponse = "SUBMITTED";
-    this._getStatusCallCount = 0;
-  }
+class InjectableAdapter implements SandboxAdapter {
+  private _counter = 0;
+  private _getStatusResponse = "SUBMITTED";
+  _getStatusCallCount = 0;
 
-  setProviderStatus(status) {
+  setProviderStatus(status: string): void {
     this._getStatusResponse = status;
   }
 
-  async submit(plan) {
+  async submit(_plan: ExecutionPlan): Promise<SubmitResult> {
     return { providerExecutionId: `inject-${++this._counter}`, status: "submitted" };
   }
 
-  async cancel() {}
+  async cancel(_providerExecutionId: string): Promise<void> {}
 
-  async getStatus() {
+  async getStatus(_providerExecutionId: string): Promise<string> {
     this._getStatusCallCount++;
     return this._getStatusResponse;
   }
 
-  async getLogs() {
+  async getLogs(_providerExecutionId: string): Promise<string[]> {
     return [];
   }
 }
 
-async function loadManifest() {
+async function loadManifest(): Promise<unknown> {
   return JSON.parse(
     await readFile(new URL("../examples/workloads/small-job.json", import.meta.url), "utf8")
-  );
+  ) as unknown;
 }
 
-function createService(adapter) {
+function createService(adapter: SandboxAdapter) {
   const auditStore = new InMemoryAuditStore();
   const service = new SandboxService({
     workloadStore: new InMemoryWorkloadStore(),
@@ -56,7 +52,7 @@ function createService(adapter) {
   return { service, auditStore };
 }
 
-async function countSyncEvents(service, workloadId) {
+async function countSyncEvents(service: SandboxService, workloadId: string): Promise<number> {
   const events = await service.getAudit(workloadId);
   return events.filter((e) => e.type === "SANDBOX_WORKLOAD_STATUS_SYNCED").length;
 }
@@ -73,20 +69,17 @@ test("cancelled status is not overwritten when provider reports FAILED", async (
   adapter.setProviderStatus("RUNNING");
   const submitted = await service.submit({ actor, project, manifest });
 
-  // Advance to running
   await service.syncWorkload(submitted.workloadId);
   const running = await service.getWorkload(submitted.workloadId);
-  assert.equal(running.status, "running");
+  assert.equal(running!.status, "running");
 
-  // Cancel at the service layer
   await service.cancel({ actor, workloadId: submitted.workloadId });
   const cancelled = await service.getWorkload(submitted.workloadId);
-  assert.equal(cancelled.status, "cancelled");
+  assert.equal(cancelled!.status, "cancelled");
 
-  // AWS Batch reports FAILED after TerminateJob — service must ignore it
   adapter.setProviderStatus("FAILED");
   const afterSync = await service.syncWorkload(submitted.workloadId);
-  assert.equal(afterSync.status, "cancelled", "cancelled must survive sync reporting FAILED");
+  assert.equal(afterSync!.status, "cancelled", "cancelled must survive sync reporting FAILED");
 });
 
 test("succeeded status is not overwritten when provider reports RUNNING", async () => {
@@ -96,18 +89,16 @@ test("succeeded status is not overwritten when provider reports RUNNING", async 
 
   adapter.setProviderStatus("RUNNING");
   const submitted = await service.submit({ actor, project, manifest });
-  await service.syncWorkload(submitted.workloadId); // → running
+  await service.syncWorkload(submitted.workloadId);
 
-  // Transition to succeeded via provider reporting SUCCEEDED
   adapter.setProviderStatus("SUCCEEDED");
-  await service.syncWorkload(submitted.workloadId); // → succeeded
+  await service.syncWorkload(submitted.workloadId);
   const succeeded = await service.getWorkload(submitted.workloadId);
-  assert.equal(succeeded.status, "succeeded");
+  assert.equal(succeeded!.status, "succeeded");
 
-  // Provider regresses to RUNNING (shouldn't happen, but guard must hold)
   adapter.setProviderStatus("RUNNING");
   const afterSync = await service.syncWorkload(submitted.workloadId);
-  assert.equal(afterSync.status, "succeeded", "succeeded must survive sync reporting RUNNING");
+  assert.equal(afterSync!.status, "succeeded", "succeeded must survive sync reporting RUNNING");
 });
 
 test("failed status is not overwritten when provider reports RUNNING", async () => {
@@ -117,16 +108,16 @@ test("failed status is not overwritten when provider reports RUNNING", async () 
 
   adapter.setProviderStatus("RUNNING");
   const submitted = await service.submit({ actor, project, manifest });
-  await service.syncWorkload(submitted.workloadId); // → running
+  await service.syncWorkload(submitted.workloadId);
 
   adapter.setProviderStatus("FAILED");
-  await service.syncWorkload(submitted.workloadId); // → failed
+  await service.syncWorkload(submitted.workloadId);
   const failed = await service.getWorkload(submitted.workloadId);
-  assert.equal(failed.status, "failed");
+  assert.equal(failed!.status, "failed");
 
   adapter.setProviderStatus("RUNNING");
   const afterSync = await service.syncWorkload(submitted.workloadId);
-  assert.equal(afterSync.status, "failed", "failed must survive sync reporting RUNNING");
+  assert.equal(afterSync!.status, "failed", "failed must survive sync reporting RUNNING");
 });
 
 test("expired status is not overwritten by sync", async () => {
@@ -145,10 +136,10 @@ test("expired status is not overwritten by sync", async () => {
   await service.cleanupExpired();
 
   const expired = await service.getWorkload(submitted.workloadId);
-  assert.equal(expired.status, "expired");
+  assert.equal(expired!.status, "expired");
 
   const afterSync = await service.syncWorkload(submitted.workloadId);
-  assert.equal(afterSync.status, "expired", "expired must survive sync");
+  assert.equal(afterSync!.status, "expired", "expired must survive sync");
 });
 
 // ---------------------------------------------------------------------------
@@ -162,7 +153,7 @@ test("getStatus() is not called when workload is cancelled", async () => {
 
   adapter.setProviderStatus("RUNNING");
   const submitted = await service.submit({ actor, project, manifest });
-  await service.syncWorkload(submitted.workloadId); // → running
+  await service.syncWorkload(submitted.workloadId);
 
   await service.cancel({ actor, workloadId: submitted.workloadId });
 
@@ -186,13 +177,13 @@ test("no SANDBOX_WORKLOAD_STATUS_SYNCED event emitted when sync is blocked by te
 
   adapter.setProviderStatus("RUNNING");
   const submitted = await service.submit({ actor, project, manifest });
-  await service.syncWorkload(submitted.workloadId); // → running (emits one sync event)
+  await service.syncWorkload(submitted.workloadId);
   await service.cancel({ actor, workloadId: submitted.workloadId });
 
   const syncEventsBefore = await countSyncEvents(service, submitted.workloadId);
 
   adapter.setProviderStatus("FAILED");
-  await service.syncWorkload(submitted.workloadId); // should be blocked
+  await service.syncWorkload(submitted.workloadId);
 
   const syncEventsAfter = await countSyncEvents(service, submitted.workloadId);
   assert.equal(syncEventsAfter, syncEventsBefore, "no new sync audit event should be emitted after guard blocks");
@@ -212,7 +203,7 @@ test("submitted status transitions to running — guard does not block active st
   assert.equal(submitted.status, "submitted");
 
   const synced = await service.syncWorkload(submitted.workloadId);
-  assert.equal(synced.status, "running", "active statuses must not be blocked by guard");
+  assert.equal(synced!.status, "running", "active statuses must not be blocked by guard");
 });
 
 test("running status transitions to succeeded — guard does not block active statuses", async () => {
@@ -222,9 +213,9 @@ test("running status transitions to succeeded — guard does not block active st
 
   adapter.setProviderStatus("RUNNING");
   const submitted = await service.submit({ actor, project, manifest });
-  await service.syncWorkload(submitted.workloadId); // → running
+  await service.syncWorkload(submitted.workloadId);
 
   adapter.setProviderStatus("SUCCEEDED");
   const synced = await service.syncWorkload(submitted.workloadId);
-  assert.equal(synced.status, "succeeded", "running → succeeded must not be blocked");
+  assert.equal(synced!.status, "succeeded", "running → succeeded must not be blocked");
 });

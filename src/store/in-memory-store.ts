@@ -1,9 +1,9 @@
-export class InMemoryWorkloadStore {
-  constructor() {
-    this.records = new Map();
-  }
+import type { WorkloadRecord, WorkloadFilter, WorkloadStore } from "../types.js";
 
-  async create(record) {
+export class InMemoryWorkloadStore implements WorkloadStore {
+  private records: Map<string, WorkloadRecord> = new Map();
+
+  async create(record: WorkloadRecord): Promise<WorkloadRecord> {
     if (this.records.has(record.id)) {
       throw new Error(`Workload already exists: ${record.id}`);
     }
@@ -11,12 +11,12 @@ export class InMemoryWorkloadStore {
     return deepClone(record);
   }
 
-  async get(id) {
+  async get(id: string): Promise<WorkloadRecord | null> {
     const record = this.records.get(id);
     return record ? deepClone(record) : null;
   }
 
-  async list(filter = {}) {
+  async list(filter: WorkloadFilter = {}): Promise<WorkloadRecord[]> {
     let records = Array.from(this.records.values());
 
     if (filter.project) {
@@ -34,17 +34,17 @@ export class InMemoryWorkloadStore {
     return records.map(deepClone);
   }
 
-  async update(id, patch) {
+  async update(id: string, patch: Partial<WorkloadRecord>): Promise<WorkloadRecord> {
     const current = this.records.get(id);
     if (!current) {
       throw new Error(`Workload not found: ${id}`);
     }
-    const next = { ...current, ...deepClone(patch), updatedAt: new Date().toISOString() };
+    const next: WorkloadRecord = { ...current, ...deepClone(patch), updatedAt: new Date().toISOString() };
     this.records.set(id, next);
     return deepClone(next);
   }
 
-  async findExpiredActive(now = new Date()) {
+  async findExpiredActive(now: Date = new Date()): Promise<WorkloadRecord[]> {
     const active = ["submitted", "planned", "running"];
     return Array.from(this.records.values())
       .filter((record) => active.includes(record.status))
@@ -53,6 +53,6 @@ export class InMemoryWorkloadStore {
   }
 }
 
-function deepClone(value) {
-  return JSON.parse(JSON.stringify(value));
+function deepClone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
 }

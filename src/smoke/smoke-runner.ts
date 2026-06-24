@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Phase 2C smoke runner — proves one real AWS Batch job through the full product path.
+ * Smoke runner — proves one real AWS Batch job through the full product path.
  *
  * Run as:
  *   SANDBOX_ADAPTER=aws-batch \
@@ -10,7 +10,7 @@
  *   SANDBOX_AWS_BATCH_EXECUTION_ROLE_ARN=... \
  *   SANDBOX_AWS_LOG_GROUP=... \
  *   SANDBOX_ARTIFACT_BUCKET=... \
- *   node src/smoke/smoke-runner.js
+ *   node src/smoke/smoke-runner.ts
  *
  * Or via npm:
  *   SANDBOX_ADAPTER=aws-batch [...env vars...] npm run smoke:aws-batch
@@ -27,23 +27,24 @@ import { InMemoryAuditStore } from "../audit/audit-store.js";
 import { createAdapter, validateAwsBatchConfig } from "../adapters/adapter-factory.js";
 import { loadRuntimeConfig } from "../config/runtime-config.js";
 import { defaultPolicyProfile } from "../policy/default-profile.js";
+import type { Actor, Project, WorkloadStatus } from "../types.js";
 
 const POLL_INTERVAL_MS = 5_000;
 const TIMEOUT_MS = 10 * 60 * 1_000;
-const TERMINAL_STATUSES = new Set(["succeeded", "failed", "cancelled", "expired"]);
+const TERMINAL_STATUSES = new Set<WorkloadStatus>(["succeeded", "failed", "cancelled", "expired"]);
 
-const ACTOR = { id: "user_dev_001", role: "developer", team: "ai-platform" };
-const PROJECT = { id: "project-intake-os", ownerTeam: "ai-platform", sensitivity: "internal" };
+const ACTOR: Actor = { id: "user_dev_001", role: "developer", team: "ai-platform" };
+const PROJECT: Project = { id: "project-intake-os", ownerTeam: "ai-platform", sensitivity: "internal" };
 
-function log(msg) {
+function log(msg: string): void {
   console.log(`[smoke] ${msg}`);
 }
 
-function sleep(ms) {
+function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function main() {
+async function main(): Promise<void> {
   const config = loadRuntimeConfig(process.env);
 
   if (config.adapterType !== "aws-batch") {
@@ -60,10 +61,10 @@ async function main() {
   }
 
   log(`adapter:  ${config.adapterType}`);
-  log(`region:   ${config.aws.region}`);
-  log(`queue:    ${config.aws.batchJobQueue}`);
-  log(`logGroup: ${config.aws.logGroup}`);
-  log(`bucket:   ${config.aws.artifactBucket}`);
+  log(`region:   ${config.aws!.region}`);
+  log(`queue:    ${config.aws!.batchJobQueue}`);
+  log(`logGroup: ${config.aws!.logGroup}`);
+  log(`bucket:   ${config.aws!.artifactBucket}`);
   log("---");
 
   const adapter = createAdapter(process.env);
@@ -77,7 +78,7 @@ async function main() {
 
   const manifest = JSON.parse(
     await readFile(new URL("../../examples/workloads/smoke-job.json", import.meta.url), "utf8")
-  );
+  ) as unknown;
 
   log("submitting smoke-job.json...");
   const submitted = await service.submit({ actor: ACTOR, project: PROJECT, manifest });
@@ -99,7 +100,7 @@ async function main() {
 
   // Poll until terminal
   const deadline = Date.now() + TIMEOUT_MS;
-  let lastStatus = submitted.status;
+  let lastStatus: WorkloadStatus = submitted.status;
 
   while (!TERMINAL_STATUSES.has(lastStatus)) {
     if (Date.now() > deadline) {
@@ -128,7 +129,7 @@ async function main() {
   // Phase 2D: getLogs() does DescribeJobs → GetLogEvents reconstruction.
   // Returns [] if the container never started or logStreamName is not yet set.
   const record = await service.getWorkload(workloadId);
-  const logs = await adapter.getLogs(record.providerExecutionId);
+  const logs = await adapter.getLogs(record!.providerExecutionId!);
   if (logs.length === 0) {
     log("getLogs: [] (container may not have started yet, or no CloudWatch log stream)");
   } else {
@@ -142,7 +143,7 @@ async function main() {
   process.exit(lastStatus === "succeeded" ? 0 : 1);
 }
 
-main().catch((err) => {
+main().catch((err: Error) => {
   console.error("[smoke] FATAL:", err.message);
   process.exit(1);
 });

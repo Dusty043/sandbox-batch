@@ -1,4 +1,6 @@
-export const defaultPolicyProfile = {
+import type { PolicyProfile } from "../types.js";
+
+export const defaultPolicyProfile: PolicyProfile = {
   name: "standard-dev-job-runner",
   allowedImagePrefixes: [
     "123456789.dkr.ecr.ap-southeast-1.amazonaws.com/",
