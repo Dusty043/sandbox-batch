@@ -55,7 +55,7 @@ class FakeBatchClient {
       return { jobId };
     }
     if (command instanceof TerminateJobCommand) {
-      const job = this.jobs.get(command.input.jobId);
+      const job = this.jobs.get(command.input.jobId!);
       if (!job) throw new Error(`FakeBatchClient: unknown job ${command.input.jobId}`);
       job.status = "FAILED";
       return {};

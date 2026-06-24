@@ -80,8 +80,8 @@ test("transition: running → succeeded via forceMockComplete", async () => {
   });
 
   assert.equal(result, "ok");
-  assert.equal(record.status, "succeeded");
-  assert.ok(record.finishedAt, "finishedAt must be set on succeeded");
+  assert.equal(record!.status, "succeeded");
+  assert.ok(record!.finishedAt, "finishedAt must be set on succeeded");
 });
 
 // --- running → failed ---
@@ -100,8 +100,8 @@ test("transition: running → failed via forceMockComplete", async () => {
   });
 
   assert.equal(result, "ok");
-  assert.equal(record.status, "failed");
-  assert.ok(record.finishedAt, "finishedAt must be set on failed");
+  assert.equal(record!.status, "failed");
+  assert.ok(record!.finishedAt, "finishedAt must be set on failed");
 });
 
 // --- submitted → cancelled ---

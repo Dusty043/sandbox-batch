@@ -131,7 +131,7 @@ test("forceMockComplete succeeded transitions workload to succeeded", async () =
   const result = await service.forceMockComplete({ workloadId: submitted.workloadId, outcome: "succeeded" });
 
   assert.equal(result.result, "ok");
-  assert.equal(result.record.status, "succeeded");
+  assert.equal(result.record!.status, "succeeded");
 
   const record = await service.getWorkload(submitted.workloadId);
   assert.equal(record!.status, "succeeded");
@@ -150,7 +150,7 @@ test("forceMockComplete failed transitions workload to failed", async () => {
   });
 
   assert.equal(result.result, "ok");
-  assert.equal(result.record.status, "failed");
+  assert.equal(result.record!.status, "failed");
 });
 
 test("forceMockComplete emits status sync audit event", async () => {
@@ -219,7 +219,7 @@ test("full lifecycle: submitted -> running -> succeeded with audit trail", async
     outcome: "succeeded"
   });
   assert.equal(result, "ok");
-  assert.equal(record.status, "succeeded");
+  assert.equal(record!.status, "succeeded");
 
   const events = await service.getAudit(submitted.workloadId);
   const types = events.map((e) => e.type);

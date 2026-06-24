@@ -3,6 +3,7 @@ import {
   SubmitJobCommand,
   TerminateJobCommand,
   DescribeJobsCommand,
+  JobDefinitionType,
   type BatchClient
 } from "@aws-sdk/client-batch";
 import { GetLogEventsCommand, type CloudWatchLogsClient } from "@aws-sdk/client-cloudwatch-logs";
@@ -11,7 +12,7 @@ import { mapProviderStatus } from "../sandbox-service.js";
 
 interface RegisterJobDefinitionInput {
   jobDefinitionName: string;
-  type: string;
+  type: JobDefinitionType;
   containerProperties: {
     image: string;
     command: string[];
@@ -34,7 +35,7 @@ export function buildRegisterJobDefinitionInput(
 ): RegisterJobDefinitionInput {
   return {
     jobDefinitionName: `sandbox-${plan.workloadId}`,
-    type: "container",
+    type: JobDefinitionType.Container,
     containerProperties: {
       image: plan.imageUri,
       command: plan.command,
@@ -98,12 +99,10 @@ export class AwsBatchAdapter implements SandboxAdapter {
 
   async submit(plan: ExecutionPlan): Promise<SubmitResult> {
     const { jobDefinitionArn } = await this.batchClient.send(
-      new RegisterJobDefinitionCommand(
-        buildRegisterJobDefinitionInput(plan, {
-          jobRoleArn: this.jobRoleArn,
-          executionRoleArn: this.executionRoleArn
-        })
-      )
+      new RegisterJobDefinitionCommand(buildRegisterJobDefinitionInput(plan, {
+        jobRoleArn: this.jobRoleArn,
+        executionRoleArn: this.executionRoleArn
+      }) as any)
     );
     const { jobId } = await this.batchClient.send(
       new SubmitJobCommand(buildSubmitJobInput(plan, jobDefinitionArn!))
