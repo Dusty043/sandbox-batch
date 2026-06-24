@@ -1,0 +1,41 @@
+{
+  "apiVersion": "sandbox/v1",
+  "kind": "Workload",
+  "metadata": {
+    "name": "smoke-aws-batch",
+    "project": "project-intake-os",
+    "owner": "ai-platform"
+  },
+  "spec": {
+    "type": "job",
+    "image": {
+      "uri": "public.ecr.aws/amazonlinux/amazonlinux:2023"
+    },
+    "command": [
+      "sh",
+      "-lc",
+      "echo sandbox workload id=$SANDBOX_WORKLOAD_ID && echo artifact bucket=$SANDBOX_ARTIFACT_BUCKET && echo ok"
+    ],
+    "resources": {
+      "preset": "tiny"
+    },
+    "network": {
+      "exposure": "none"
+    },
+    "persistence": {
+      "mode": "ephemeral"
+    },
+    "artifacts": {
+      "collect": [],
+      "retentionDays": 3
+    },
+    "logs": {
+      "retentionDays": 7
+    },
+    "lifecycle": {
+      "ttlHours": 1,
+      "maxRuntimeMinutes": 5,
+      "retryAttempts": 0
+    }
+  }
+}

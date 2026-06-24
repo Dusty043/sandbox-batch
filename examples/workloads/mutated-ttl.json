@@ -1,0 +1,37 @@
+{
+  "apiVersion": "sandbox/v1",
+  "kind": "Workload",
+  "metadata": {
+    "name": "oversized-ttl-job",
+    "project": "project-intake-os",
+    "owner": "ai-platform"
+  },
+  "spec": {
+    "type": "job",
+    "image": {
+      "uri": "123456789.dkr.ecr.ap-southeast-1.amazonaws.com/intake-os:git-ttl999"
+    },
+    "command": ["pnpm", "eval:benchmark"],
+    "resources": {
+      "preset": "small"
+    },
+    "network": {
+      "exposure": "none"
+    },
+    "persistence": {
+      "mode": "artifact"
+    },
+    "artifacts": {
+      "collect": ["/app/artifacts"],
+      "retentionDays": 30
+    },
+    "logs": {
+      "retentionDays": 30
+    },
+    "lifecycle": {
+      "ttlHours": 72,
+      "maxRuntimeMinutes": 600,
+      "retryAttempts": 3
+    }
+  }
+}

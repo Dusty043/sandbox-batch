@@ -1,0 +1,15 @@
+flowchart TD
+  A[Actor submits manifest] --> B[Manifest validator]
+  B -->|invalid| C[policy_denied record]
+  B -->|valid| D[Policy engine]
+  D -->|deny| E[policy_denied record]
+  D -->|requires approval| F[pending_approval record]
+  D -->|mutate| G[Apply patches]
+  G --> D
+  D -->|allow| H[Execution planner]
+  H --> I[Plan authorization]
+  I -->|deny| E
+  I -->|allow| J[Workload store: planned]
+  J --> K[Adapter submit]
+  K --> L[Workload store: submitted]
+  L --> M[Audit events]

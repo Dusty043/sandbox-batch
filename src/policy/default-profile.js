@@ -1,0 +1,38 @@
+export const defaultPolicyProfile = {
+  name: "standard-dev-job-runner",
+  allowedImagePrefixes: [
+    "123456789.dkr.ecr.ap-southeast-1.amazonaws.com/",
+    "company-sandbox.example/ecr/",
+    // Public ECR Gallery — allowed for smoke tests and approved public base images.
+    // Immutable tags only; :latest still requires approval.
+    "public.ecr.aws/"
+  ],
+  selfServe: {
+    workloadTypes: ["job"],
+    resourcePresets: ["tiny", "small"],
+    networkExposures: ["none"],
+    persistenceModes: ["ephemeral", "artifact"],
+    maxTtlHours: 24,
+    maxRuntimeMinutes: 240,
+    maxRetryAttempts: 1,
+    maxArtifactRetentionDays: 14,
+    maxLogRetentionDays: 14
+  },
+  approval: {
+    resourcePresets: ["medium"],
+    networkExposures: ["private"],
+    ttlHoursAbove: 24,
+    secrets: true,
+    mutableLatestTag: true
+  },
+  hardDeny: {
+    workloadTypes: ["service", "scheduled", "crashbox"],
+    resourcePresets: ["large"],
+    networkExposures: ["public"],
+    persistenceModes: ["volume"],
+    privileged: true,
+    hostMounts: true,
+    maxAbsoluteTtlHours: 168,
+    maxAbsoluteRuntimeMinutes: 1440
+  }
+};

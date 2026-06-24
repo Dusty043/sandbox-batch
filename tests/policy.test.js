@@ -1,0 +1,65 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { validateAndNormalizeManifest } from "../src/domain/manifest.js";
+import { evaluateSandboxPolicies } from "../src/policy/engine.js";
+
+const actor = { id: "user_dev_001", role: "developer", team: "ai-platform" };
+const project = { id: "project-intake-os", ownerTeam: "ai-platform", sensitivity: "internal" };
+
+async function loadManifest(name) {
+  const raw = JSON.parse(await readFile(new URL(`../examples/workloads/${name}`, import.meta.url), "utf8"));
+  const validation = validateAndNormalizeManifest(raw);
+  assert.equal(validation.ok, true);
+  return validation.manifest;
+}
+
+test("small job is allowed", async () => {
+  const manifest = await loadManifest("small-job.json");
+  const decision = evaluateSandboxPolicies({ actor, project, manifest });
+
+  assert.equal(decision.result, "allow");
+  assert.deepEqual(decision.reasons, []);
+});
+
+test("private network requires approval", async () => {
+  const manifest = await loadManifest("private-network-approval.json");
+  const decision = evaluateSandboxPolicies({ actor, project, manifest });
+
+  assert.equal(decision.result, "requires_approval");
+  assert.ok(decision.reasons.some((reason) => reason.includes("private")));
+});
+
+test("public service is denied", async () => {
+  const manifest = await loadManifest("denied-public-network.json");
+  const decision = evaluateSandboxPolicies({ actor, project, manifest });
+
+  assert.equal(decision.result, "deny");
+  assert.ok(decision.reasons.some((reason) => reason.includes("public")));
+  assert.ok(decision.reasons.some((reason) => reason.includes("service")));
+});
+
+test("oversized TTL and retention are mutations", async () => {
+  const manifest = await loadManifest("mutated-ttl.json");
+  const decision = evaluateSandboxPolicies({ actor, project, manifest });
+
+  assert.equal(decision.result, "mutate");
+  assert.ok(decision.patches.some((patch) => patch.path === "/spec/lifecycle/ttlHours"));
+  assert.ok(decision.patches.some((patch) => patch.path === "/spec/artifacts/retentionDays"));
+});
+
+test("smoke job is allowed through policy", async () => {
+  const manifest = await loadManifest("smoke-job.json");
+  const decision = evaluateSandboxPolicies({ actor, project, manifest });
+
+  assert.equal(decision.result, "allow", `expected allow, got: ${decision.result} — ${decision.reasons.join("; ")}`);
+});
+
+test("actor outside project owner team is denied", async () => {
+  const manifest = await loadManifest("small-job.json");
+  const outsider = { id: "user_other", role: "developer", team: "other-team" };
+  const decision = evaluateSandboxPolicies({ actor: outsider, project, manifest });
+
+  assert.equal(decision.result, "deny");
+  assert.ok(decision.reasons.some((reason) => reason.includes("does not own")));
+});

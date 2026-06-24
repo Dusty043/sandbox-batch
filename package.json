@@ -1,0 +1,21 @@
+{
+  "name": "sandbox-runtime-phase1-control-plane",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Phase 1 control plane MVP for an AWS-backed sandbox runtime, with no real AWS execution yet.",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "dry-run": "node src/cli.js dry-run examples/workloads/small-job.json",
+    "submit": "node src/cli.js submit examples/workloads/small-job.json",
+    "server": "node src/api/server.js",
+    "smoke:aws-batch": "node src/smoke/smoke-runner.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@aws-sdk/client-batch": "^3.0.0",
+    "@aws-sdk/client-cloudwatch-logs": "^3.0.0"
+  }
+}

@@ -1,0 +1,23 @@
+stateDiagram-v2
+  [*] --> submitted_request
+  submitted_request --> policy_denied: invalid or denied
+  submitted_request --> pending_approval: requires approval
+  submitted_request --> policy_mutation_required: mutation needed and not auto-applied
+  submitted_request --> planned: allow
+  submitted_request --> planned: mutate then allow
+  planned --> submitted: provider accepted
+  submitted --> running: status sync
+  running --> succeeded
+  running --> failed
+  submitted --> cancelled
+  running --> cancelled
+  planned --> expired
+  submitted --> expired
+  running --> expired
+  succeeded --> [*]
+  failed --> [*]
+  cancelled --> [*]
+  expired --> [*]
+  policy_denied --> [*]
+  pending_approval --> [*]
+  policy_mutation_required --> [*]

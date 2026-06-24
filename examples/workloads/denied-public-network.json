@@ -1,0 +1,38 @@
+{
+  "apiVersion": "sandbox/v1",
+  "kind": "Workload",
+  "metadata": {
+    "name": "public-preview-service",
+    "project": "project-intake-os",
+    "owner": "ai-platform"
+  },
+  "spec": {
+    "type": "service",
+    "image": {
+      "uri": "123456789.dkr.ecr.ap-southeast-1.amazonaws.com/intake-os:git-789abc"
+    },
+    "command": ["pnpm", "start"],
+    "resources": {
+      "preset": "small"
+    },
+    "network": {
+      "exposure": "public",
+      "ports": [3000]
+    },
+    "persistence": {
+      "mode": "artifact"
+    },
+    "artifacts": {
+      "collect": ["/app/artifacts"],
+      "retentionDays": 7
+    },
+    "logs": {
+      "retentionDays": 14
+    },
+    "lifecycle": {
+      "ttlHours": 4,
+      "maxRuntimeMinutes": 60,
+      "retryAttempts": 0
+    }
+  }
+}

@@ -1,0 +1,220 @@
+import http from "node:http";
+import { fileURLToPath } from "node:url";
+import { SandboxService } from "../sandbox-service.js";
+import { InMemoryWorkloadStore } from "../store/in-memory-store.js";
+import { InMemoryAuditStore } from "../audit/audit-store.js";
+import { createAdapter } from "../adapters/adapter-factory.js";
+import { loadRuntimeConfig } from "../config/runtime-config.js";
+import { defaultPolicyProfile } from "../policy/default-profile.js";
+
+const DEV_ACTOR = {
+  id: "user_dev_001",
+  role: "developer",
+  team: "ai-platform"
+};
+
+const DEV_PROJECT = {
+  id: "project-intake-os",
+  ownerTeam: "ai-platform",
+  sensitivity: "internal"
+};
+
+export function createServer({
+  service,
+  mockControlsEnabled = process.env.MOCK_CONTROLS_ENABLED !== "false",
+  startPollingLoop = false,
+  startCleanupLoop = false,
+  pollIntervalMs = 2_000,
+  cleanupIntervalMs = 60_000
+} = {}) {
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, `http://${req.headers.host}`);
+
+      if (req.method === "GET" && url.pathname === "/health") {
+        return sendJson(res, 200, { ok: true, service: "sandbox-runtime-phase1" });
+      }
+
+      if (req.method === "POST" && url.pathname === "/sandbox/workloads") {
+        let body;
+        try {
+          body = await readJson(req);
+        } catch {
+          return sendJson(res, 400, { error: "invalid_json", message: "Request body must be valid JSON." });
+        }
+        const result = await service.submit({
+          actor: body.actor ?? DEV_ACTOR,
+          project: body.project ?? DEV_PROJECT,
+          manifest: body.manifest
+        });
+        const status = result.result === "allow" ? 202 : result.result === "invalid" ? 400 : 200;
+        return sendJson(res, status, result);
+      }
+
+      if (req.method === "GET" && url.pathname === "/sandbox/workloads") {
+        const records = await service.listWorkloads();
+        return sendJson(res, 200, { records });
+      }
+
+      if (req.method === "POST" && url.pathname === "/admin/cleanup") {
+        const cleaned = await service.cleanupExpired();
+        return sendJson(res, 200, { cleaned });
+      }
+
+      const workloadBase = url.pathname.match(/^\/sandbox\/workloads\/([^/]+)$/);
+      if (req.method === "GET" && workloadBase) {
+        const record = await service.getWorkload(workloadBase[1]);
+        if (!record) return sendJson(res, 404, { error: "not_found" });
+        return sendJson(res, 200, { record });
+      }
+
+      const syncMatch = url.pathname.match(/^\/sandbox\/workloads\/([^/]+)\/sync$/);
+      if (req.method === "POST" && syncMatch) {
+        const record = await service.syncWorkload(syncMatch[1]);
+        if (!record) return sendJson(res, 404, { error: "not_found" });
+        return sendJson(res, 200, { record });
+      }
+
+      const auditMatch = url.pathname.match(/^\/sandbox\/workloads\/([^/]+)\/audit$/);
+      if (req.method === "GET" && auditMatch) {
+        const events = await service.getAudit(auditMatch[1]);
+        return sendJson(res, 200, { events });
+      }
+
+      const cancelMatch = url.pathname.match(/^\/sandbox\/workloads\/([^/]+)\/cancel$/);
+      if (req.method === "POST" && cancelMatch) {
+        const body = await readJson(req).catch(() => ({}));
+        const result = await service.cancel({
+          actor: body.actor ?? DEV_ACTOR,
+          workloadId: cancelMatch[1]
+        });
+        return sendJson(res, result.result === "not_found" ? 404 : 200, result);
+      }
+
+      const logsMatch = url.pathname.match(/^\/sandbox\/workloads\/([^/]+)\/logs$/);
+      if (req.method === "GET" && logsMatch) {
+        const logs = await service.getLogs(logsMatch[1]);
+        return sendJson(res, 200, { logs });
+      }
+
+      const mockSucceedMatch = url.pathname.match(/^\/sandbox\/workloads\/([^/]+)\/mock\/succeed$/);
+      if (req.method === "POST" && mockSucceedMatch) {
+        if (!mockControlsEnabled) return sendJson(res, 404, { error: "not_found" });
+        const result = await service.forceMockComplete({ workloadId: mockSucceedMatch[1], outcome: "succeeded" });
+        return sendJson(res, mockResultStatus(result.result), result);
+      }
+
+      const mockFailMatch = url.pathname.match(/^\/sandbox\/workloads\/([^/]+)\/mock\/fail$/);
+      if (req.method === "POST" && mockFailMatch) {
+        if (!mockControlsEnabled) return sendJson(res, 404, { error: "not_found" });
+        const body = await readJson(req).catch(() => ({}));
+        const result = await service.forceMockComplete({ workloadId: mockFailMatch[1], outcome: "failed", reason: body.reason });
+        return sendJson(res, mockResultStatus(result.result), result);
+      }
+
+      return sendJson(res, 404, { error: "not_found" });
+    } catch (err) {
+      console.error("Unhandled error:", err);
+      return sendJson(res, 500, { error: "Internal server error" });
+    }
+  });
+
+  let pollTimer = null;
+  let cleanupTimer = null;
+
+  function start(port = Number(process.env.PORT ?? 8787)) {
+    if (startPollingLoop) {
+      pollTimer = setInterval(() => {
+        service.syncActive().catch((err) => console.error("syncActive error:", err));
+      }, pollIntervalMs);
+      pollTimer.unref();
+    }
+    if (startCleanupLoop) {
+      cleanupTimer = setInterval(() => {
+        service.cleanupExpired().catch((err) => console.error("cleanupExpired error:", err));
+      }, cleanupIntervalMs);
+      cleanupTimer.unref();
+    }
+    return new Promise((resolve) => {
+      server.listen(port, () => {
+        console.log(`sandbox phase1 server listening on http://localhost:${port}`);
+        resolve(server);
+      });
+    });
+  }
+
+  function stop() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    if (cleanupTimer) { clearInterval(cleanupTimer); cleanupTimer = null; }
+    return new Promise((resolve) => server.close(resolve));
+  }
+
+  return { server, start, stop };
+}
+
+function mockResultStatus(result) {
+  switch (result) {
+    case "ok": return 200;
+    case "not_found": return 404;
+    case "not_running": return 409;
+    case "unsupported": return 400;
+    case "invalid_outcome": return 400;
+    default: return 500;
+  }
+}
+
+function readJson(req, maxBytes = 1_048_576) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let totalSize = 0;
+    req.on("data", (chunk) => {
+      totalSize += chunk.length;
+      if (totalSize > maxBytes) {
+        req.destroy();
+        return reject(new Error("Request body too large"));
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+function sendJson(res, statusCode, payload) {
+  const body = JSON.stringify(payload, null, 2);
+  res.writeHead(statusCode, {
+    "content-type": "application/json",
+    "content-length": Buffer.byteLength(body)
+  });
+  res.end(body);
+}
+
+// Bootstrap — only runs when executed directly (not when imported by tests)
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const config = loadRuntimeConfig(process.env);
+  const adapter = createAdapter(process.env);
+
+  const service = new SandboxService({
+    workloadStore: new InMemoryWorkloadStore(),
+    auditStore: new InMemoryAuditStore(),
+    adapter,
+    policyProfile: defaultPolicyProfile,
+    config
+  });
+
+  const { start } = createServer({
+    service,
+    mockControlsEnabled: config.adapterType === "mock",
+    startPollingLoop: true,
+    startCleanupLoop: true
+  });
+
+  start();
+}
