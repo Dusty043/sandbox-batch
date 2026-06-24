@@ -6,6 +6,8 @@ import { InMemoryAuditStore } from "../audit/audit-store.js";
 import { createAdapter } from "../adapters/adapter-factory.js";
 import { loadRuntimeConfig } from "../config/runtime-config.js";
 import { defaultPolicyProfile } from "../policy/default-profile.js";
+import { ApiKeyAuthProvider } from "../auth/api-key-auth.js";
+import type { AuthProvider } from "../auth/api-key-auth.js";
 import type { Actor, Project } from "../types.js";
 
 const DEV_ACTOR: Actor = {
@@ -22,6 +24,7 @@ const DEV_PROJECT: Project = {
 
 export function createServer({
   service,
+  authProvider = null,
   mockControlsEnabled = process.env.MOCK_CONTROLS_ENABLED !== "false",
   startPollingLoop = false,
   startCleanupLoop = false,
@@ -29,6 +32,7 @@ export function createServer({
   cleanupIntervalMs = 60_000
 }: {
   service?: SandboxService;
+  authProvider?: AuthProvider | null;
   mockControlsEnabled?: boolean;
   startPollingLoop?: boolean;
   startCleanupLoop?: boolean;
@@ -43,6 +47,14 @@ export function createServer({
         return sendJson(res, 200, { ok: true, service: "sandbox-runtime-phase1" });
       }
 
+      // Authenticate — when an authProvider is configured every non-health request requires a valid key
+      let actor: Actor = DEV_ACTOR;
+      if (authProvider) {
+        const authResult = authProvider.authenticate(req);
+        if (!authResult) return sendJson(res, 401, { error: "unauthorized", message: "Valid Bearer token required." });
+        actor = authResult.actor;
+      }
+
       if (req.method === "POST" && url.pathname === "/sandbox/workloads") {
         let body: Record<string, unknown>;
         try {
@@ -51,7 +63,7 @@ export function createServer({
           return sendJson(res, 400, { error: "invalid_json", message: "Request body must be valid JSON." });
         }
         const result = await service!.submit({
-          actor: (body.actor as Actor) ?? DEV_ACTOR,
+          actor,
           project: (body.project as Project) ?? DEV_PROJECT,
           manifest: body.manifest
         });
@@ -91,9 +103,8 @@ export function createServer({
 
       const cancelMatch = url.pathname.match(/^\/sandbox\/workloads\/([^/]+)\/cancel$/);
       if (req.method === "POST" && cancelMatch) {
-        const body = await readJson(req).catch(() => ({}) as Record<string, unknown>) as Record<string, unknown>;
         const result = await service!.cancel({
-          actor: (body.actor as Actor) ?? DEV_ACTOR,
+          actor,
           workloadId: cancelMatch[1]
         });
         return sendJson(res, result.result === "not_found" ? 404 : 200, result);
@@ -221,8 +232,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     config
   });
 
+  const authProvider = ApiKeyAuthProvider.fromEnv(process.env);
+  if (authProvider) {
+    console.log("sandbox: API key auth enabled");
+  } else {
+    console.warn("sandbox: WARNING — SANDBOX_API_KEYS not set, running in unauthenticated dev mode");
+  }
+
   const { start } = createServer({
     service: svc,
+    authProvider,
     mockControlsEnabled: config.adapterType === "mock",
     startPollingLoop: true,
     startCleanupLoop: true
