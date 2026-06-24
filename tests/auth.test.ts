@@ -289,3 +289,22 @@ test("ApiKeyAuthProvider returns null when header lacks Bearer prefix", () => {
   const result = provider.authenticate(fakeReq);
   assert.equal(result, null);
 });
+
+// ---------------------------------------------------------------------------
+// ISSUE-002 regression: malformed SANDBOX_API_KEYS must throw a clear Error
+// ---------------------------------------------------------------------------
+
+test("ApiKeyAuthProvider.fromEnv throws descriptive Error on malformed JSON", () => {
+  const env = { SANDBOX_API_KEYS: "not-valid-json{{" };
+  assert.throws(
+    () => ApiKeyAuthProvider.fromEnv(env),
+    (err: unknown) => {
+      assert.ok(err instanceof Error, "must throw an Error");
+      assert.ok(
+        err.message.includes("SANDBOX_API_KEYS"),
+        `error message must mention SANDBOX_API_KEYS, got: ${err.message}`
+      );
+      return true;
+    }
+  );
+});

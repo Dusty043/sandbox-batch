@@ -28,7 +28,15 @@ export class ApiKeyAuthProvider implements AuthProvider {
   static fromEnv(env: NodeJS.ProcessEnv = process.env): ApiKeyAuthProvider | null {
     const raw = env.SANDBOX_API_KEYS;
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Record<string, Actor>;
+    let parsed: Record<string, Actor>;
+    try {
+      parsed = JSON.parse(raw) as Record<string, Actor>;
+    } catch {
+      throw new Error(
+        "SANDBOX_API_KEYS is not valid JSON. Expected format: " +
+        '\'{"<key>": {"id": "<id>", "role": "<role>", "team": "<team>"}}\''
+      );
+    }
     return new ApiKeyAuthProvider(parsed);
   }
 }
