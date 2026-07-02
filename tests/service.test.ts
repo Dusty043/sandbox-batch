@@ -86,3 +86,33 @@ test("cancel allowed workload updates status", async () => {
   assert.equal(cancelled.result, "cancelled");
   assert.equal(cancelled.record.status, "cancelled");
 });
+
+test("getSubmissionReport returns a consolidated who/what/happened record", async () => {
+  const { service, adapter } = createService();
+  const manifest = await loadManifest("small-job.json");
+  const submitted = await service.submit({ actor, project, manifest });
+  assert.equal(submitted.result, "allow");
+
+  adapter.markSucceeded(submitted.providerExecutionId);
+  await service.syncWorkload(submitted.workloadId);
+
+  const report = await service.getSubmissionReport(submitted.workloadId);
+
+  assert.ok(report);
+  assert.equal(report!.workloadId, submitted.workloadId);
+  assert.equal(report!.submittedBy, actor.id);
+  assert.equal(report!.project, project.id);
+  assert.equal(report!.status, "succeeded");
+  assert.equal(report!.manifest!.metadata.name, "eval-smoke");
+  assert.equal(report!.policyDecision!.result, "allow");
+  assert.equal(report!.providerExecutionId, submitted.providerExecutionId);
+  assert.ok(report!.timeline.some((event) => event.type === "SANDBOX_WORKLOAD_SUBMITTED"));
+  assert.ok(report!.timeline.some((event) => event.type === "SANDBOX_WORKLOAD_STATUS_SYNCED"));
+  assert.ok(Array.isArray(report!.logs));
+});
+
+test("getSubmissionReport returns null for an unknown workload", async () => {
+  const { service } = createService();
+  const report = await service.getSubmissionReport("sw_does_not_exist");
+  assert.equal(report, null);
+});

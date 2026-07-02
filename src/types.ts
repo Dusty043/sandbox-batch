@@ -194,6 +194,25 @@ export interface AuditEvent extends AuditEventInput {
   createdAt: string;
 }
 
+// The consolidated who/what/happened view of a submission: attribution, policy
+// outcome, and full status/audit timeline in one payload, so a caller doesn't
+// have to piece it together from separate record/audit/logs calls.
+export interface SubmissionReport {
+  workloadId: string;
+  submittedBy: string;
+  project: string;
+  status: WorkloadStatus;
+  manifest: Manifest | null;
+  policyDecision: PolicyDecision | null;
+  providerExecutionId: string | null;
+  createdAt: string;
+  submittedAt?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  timeline: AuditEvent[];
+  logs: string[];
+}
+
 export interface SubmitResult {
   providerExecutionId: string;
   status: string;

@@ -1,5 +1,6 @@
 import http from "node:http";
 import { fileURLToPath } from "node:url";
+import { resolveStaticFile } from "./static-handler.js";
 import { SandboxService } from "../sandbox-service.js";
 import { InMemoryWorkloadStore } from "../store/in-memory-store.js";
 import { InMemoryAuditStore } from "../audit/audit-store.js";
@@ -22,6 +23,8 @@ const DEV_PROJECT: Project = {
   sensitivity: "internal"
 };
 
+const DEFAULT_PUBLIC_DIR = fileURLToPath(new URL("../../public", import.meta.url));
+
 export function createServer({
   service,
   authProvider = null,
@@ -29,7 +32,8 @@ export function createServer({
   startPollingLoop = false,
   startCleanupLoop = false,
   pollIntervalMs = 2_000,
-  cleanupIntervalMs = 60_000
+  cleanupIntervalMs = 60_000,
+  publicDir = DEFAULT_PUBLIC_DIR
 }: {
   service?: SandboxService;
   authProvider?: AuthProvider | null;
@@ -38,6 +42,7 @@ export function createServer({
   startCleanupLoop?: boolean;
   pollIntervalMs?: number;
   cleanupIntervalMs?: number;
+  publicDir?: string;
 } = {}) {
   const server = http.createServer(async (req, res) => {
     try {
@@ -45,6 +50,15 @@ export function createServer({
 
       if (req.method === "GET" && url.pathname === "/health") {
         return sendJson(res, 200, { ok: true, service: "sandbox-runtime-phase1" });
+      }
+
+      // The UI shell is served unauthenticated — it prompts for an API key client-side
+      // and attaches it as a Bearer token on every API call from then on.
+      if (req.method === "GET" && (url.pathname === "/" || url.pathname.startsWith("/ui/"))) {
+        const file = await resolveStaticFile(publicDir, url.pathname);
+        if (!file) return sendJson(res, 404, { error: "not_found" });
+        res.writeHead(200, { "content-type": file.contentType, "content-length": file.body.length });
+        return res.end(file.body);
       }
 
       // Authenticate — when an authProvider is configured every non-health request requires a valid key
@@ -73,7 +87,13 @@ export function createServer({
 
       if (req.method === "GET" && url.pathname === "/sandbox/workloads") {
         const statusParam = url.searchParams.get("status") as WorkloadStatus | null;
-        const records = await service!.listWorkloads(statusParam ? { status: statusParam } : {});
+        const actorIdParam = url.searchParams.get("actorId");
+        const projectParam = url.searchParams.get("project");
+        const records = await service!.listWorkloads({
+          ...(statusParam ? { status: statusParam } : {}),
+          ...(actorIdParam ? { actorId: actorIdParam } : {}),
+          ...(projectParam ? { project: projectParam } : {})
+        });
         return sendJson(res, 200, { records });
       }
 
@@ -100,6 +120,13 @@ export function createServer({
       if (req.method === "GET" && auditMatch) {
         const events = await service!.getAudit(auditMatch[1]);
         return sendJson(res, 200, { events });
+      }
+
+      const reportMatch = url.pathname.match(/^\/sandbox\/workloads\/([^/]+)\/report$/);
+      if (req.method === "GET" && reportMatch) {
+        const report = await service!.getSubmissionReport(reportMatch[1]);
+        if (!report) return sendJson(res, 404, { error: "not_found" });
+        return sendJson(res, 200, { report });
       }
 
       const cancelMatch = url.pathname.match(/^\/sandbox\/workloads\/([^/]+)\/cancel$/);
@@ -139,11 +166,14 @@ export function createServer({
       // RFC 9110 §15.5.6 — return 405 with Allow header for known paths with wrong method
       const METHOD_MAP: Array<[RegExp | string, string[]]> = [
         ["/health", ["GET"]],
+        ["/", ["GET"]],
+        [/^\/ui\/.*$/, ["GET"]],
         ["/sandbox/workloads", ["GET", "POST"]],
         ["/admin/cleanup", ["POST"]],
         [/^\/sandbox\/workloads\/[^/]+$/, ["GET"]],
         [/^\/sandbox\/workloads\/[^/]+\/sync$/, ["POST"]],
         [/^\/sandbox\/workloads\/[^/]+\/audit$/, ["GET"]],
+        [/^\/sandbox\/workloads\/[^/]+\/report$/, ["GET"]],
         [/^\/sandbox\/workloads\/[^/]+\/cancel$/, ["POST"]],
         [/^\/sandbox\/workloads\/[^/]+\/logs$/, ["GET"]],
         [/^\/sandbox\/workloads\/[^/]+\/mock\/succeed$/, ["POST"]],

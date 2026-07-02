@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { readFile } from "node:fs/promises";
+import { readFile, mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { SandboxService } from "../src/sandbox-service.js";
 import { InMemoryWorkloadStore } from "../src/store/in-memory-store.js";
@@ -26,7 +28,7 @@ function makeService(): SandboxService {
   });
 }
 
-async function setupServer(serverOpts: { mockControlsEnabled?: boolean } = {}) {
+async function setupServer(serverOpts: { mockControlsEnabled?: boolean; publicDir?: string } = {}) {
   const service = makeService();
   const { start, stop } = createServer({
     service,
@@ -72,6 +74,71 @@ test("GET /health returns ok", async () => {
     const { status, body } = await req("GET", "/health");
     assert.equal(status, 200);
     assert.equal(body.ok, true);
+  } finally {
+    await stop();
+  }
+});
+
+// --- static UI ---
+
+test("GET / serves the UI shell unauthenticated even with an authProvider configured", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sandbox-public-test-"));
+  await writeFile(path.join(dir, "index.html"), "<h1>sandbox ui</h1>");
+  try {
+    const service = makeService();
+    const { start, stop } = createServer({
+      service,
+      publicDir: dir,
+      authProvider: { authenticate: () => null }
+    });
+    const server = await start(0);
+    const { port } = server.address() as AddressInfo;
+    try {
+      const res = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+        http.get(`http://localhost:${port}/`, (r) => {
+          const chunks: Buffer[] = [];
+          r.on("data", (c: Buffer) => chunks.push(c));
+          r.on("end", () => resolve({ status: r.statusCode!, body: Buffer.concat(chunks).toString("utf8") }));
+        }).on("error", reject);
+      });
+      assert.equal(res.status, 200);
+      assert.equal(res.body, "<h1>sandbox ui</h1>");
+    } finally {
+      await stop();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("GET /ui/missing.js returns 404 when the file doesn't exist", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sandbox-public-test-"));
+  try {
+    const { req, stop } = await setupServer({ publicDir: dir });
+    try {
+      const { status } = await req("GET", "/ui/missing.js");
+      assert.equal(status, 404);
+    } finally {
+      await stop();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("API routes still require auth when an authProvider is configured", async () => {
+  const service = makeService();
+  const { start, stop } = createServer({
+    service,
+    authProvider: { authenticate: () => null }
+  });
+  const server = await start(0);
+  const { port } = server.address() as AddressInfo;
+  try {
+    const res = await new Promise<{ status: number }>((resolve, reject) => {
+      http.get(`http://localhost:${port}/sandbox/workloads`, (r) => resolve({ status: r.statusCode! })).on("error", reject);
+    });
+    assert.equal(res.status, 401);
   } finally {
     await stop();
   }
@@ -206,6 +273,68 @@ test("GET /sandbox/workloads/{id}/audit returns empty array for unknown id", asy
     const { status, body } = await req("GET", "/sandbox/workloads/sw_ghost/audit");
     assert.equal(status, 200);
     assert.deepEqual(body.events, []);
+  } finally {
+    await stop();
+  }
+});
+
+// --- submission report ---
+
+test("GET /sandbox/workloads/{id}/report returns a consolidated record", async () => {
+  const { req, stop } = await setupServer();
+  try {
+    const manifest = await loadManifest("small-job.json");
+    const { body: sub } = await req("POST", "/sandbox/workloads", { manifest });
+
+    const { status, body } = await req("GET", `/sandbox/workloads/${sub.workloadId}/report`);
+    assert.equal(status, 200);
+    assert.equal(body.report.workloadId, sub.workloadId);
+    assert.ok(body.report.submittedBy);
+    assert.equal(body.report.policyDecision.result, "allow");
+    assert.ok(body.report.timeline.length >= 3);
+    assert.ok(Array.isArray(body.report.logs));
+  } finally {
+    await stop();
+  }
+});
+
+test("GET /sandbox/workloads/{id}/report returns 404 for unknown id", async () => {
+  const { req, stop } = await setupServer();
+  try {
+    const { status, body } = await req("GET", "/sandbox/workloads/sw_ghost/report");
+    assert.equal(status, 404);
+    assert.equal(body.error, "not_found");
+  } finally {
+    await stop();
+  }
+});
+
+test("PUT /sandbox/workloads/{id}/report returns 405 with Allow: GET", async () => {
+  const { req, stop } = await setupServer();
+  try {
+    const { status, body } = await req("PUT", "/sandbox/workloads/sw_ghost/report");
+    assert.equal(status, 405);
+    assert.deepEqual(body.allow, ["GET"]);
+  } finally {
+    await stop();
+  }
+});
+
+// --- actor/project filtering ---
+
+test("GET /sandbox/workloads?actorId=... filters by submitter", async () => {
+  const { req, stop } = await setupServer();
+  try {
+    const manifest = await loadManifest("small-job.json");
+    await req("POST", "/sandbox/workloads", { manifest });
+
+    const { status, body } = await req("GET", "/sandbox/workloads?actorId=user_dev_001");
+    assert.equal(status, 200);
+    assert.ok(body.records.length >= 1);
+    assert.ok(body.records.every((r: any) => r.actorId === "user_dev_001"));
+
+    const { body: none } = await req("GET", "/sandbox/workloads?actorId=someone_else");
+    assert.deepEqual(none.records, []);
   } finally {
     await stop();
   }

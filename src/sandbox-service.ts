@@ -8,6 +8,7 @@ import type {
   Project,
   RuntimeConfig,
   SandboxAdapter,
+  SubmissionReport,
   WorkloadRecord,
   WorkloadStatus,
   WorkloadStore
@@ -435,6 +436,32 @@ export class SandboxService {
 
   async getAudit(workloadId: string) {
     return this.auditStore.list({ workloadId });
+  }
+
+  async getSubmissionReport(workloadId: string): Promise<SubmissionReport | null> {
+    const record = await this.workloadStore.get(workloadId);
+    if (!record) return null;
+
+    const [timeline, logs] = await Promise.all([
+      this.auditStore.list({ workloadId }),
+      record.providerExecutionId ? this.adapter.getLogs(record.providerExecutionId) : Promise.resolve([])
+    ]);
+
+    return {
+      workloadId: record.id,
+      submittedBy: record.actorId,
+      project: record.project,
+      status: record.status,
+      manifest: record.manifestJson,
+      policyDecision: record.policyDecisionJson,
+      providerExecutionId: record.providerExecutionId,
+      createdAt: record.createdAt,
+      submittedAt: record.submittedAt,
+      startedAt: record.startedAt,
+      finishedAt: record.finishedAt,
+      timeline,
+      logs
+    };
   }
 
   async syncWorkload(workloadId: string): Promise<WorkloadRecord | null> {
