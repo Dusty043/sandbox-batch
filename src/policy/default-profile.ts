@@ -7,7 +7,9 @@ export const defaultPolicyProfile: PolicyProfile = {
     "company-sandbox.example/ecr/",
     // Public ECR Gallery — allowed for smoke tests and approved public base images.
     // Immutable tags only; :latest still requires approval.
-    "public.ecr.aws/"
+    "public.ecr.aws/",
+    // Docker Hub — smoke test images only; use immutable tags.
+    "docker.io/pxm03/"
   ],
   selfServe: {
     workloadTypes: ["job"],

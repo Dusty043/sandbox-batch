@@ -3,3 +3,5 @@ node_modules/
 .env.*
 .gstack/
 *.log
+docs/handouts/
+.claude/settings.local.json

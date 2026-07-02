@@ -9,13 +9,9 @@
   "spec": {
     "type": "job",
     "image": {
-      "uri": "public.ecr.aws/amazonlinux/amazonlinux:2023"
+      "uri": "docker.io/pxm03/sandbox-workload:v0.1.0"
     },
-    "command": [
-      "sh",
-      "-lc",
-      "echo sandbox workload id=$SANDBOX_WORKLOAD_ID && echo artifact bucket=$SANDBOX_ARTIFACT_BUCKET && echo ok"
-    ],
+    "command": [],
     "resources": {
       "preset": "tiny"
     },

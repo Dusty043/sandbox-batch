@@ -13,19 +13,22 @@ import { mapProviderStatus } from "../sandbox-service.js";
 interface RegisterJobDefinitionInput {
   jobDefinitionName: string;
   type: JobDefinitionType;
+  platformCapabilities: string[];
   containerProperties: {
     image: string;
-    command: string[];
+    command?: string[];
     resourceRequirements: Array<{ type: string; value: string }>;
     environment: Array<{ name: string; value: string }>;
     logConfiguration: {
       logDriver: string;
       options: Record<string, string>;
     };
+    networkConfiguration: {
+      assignPublicIp: string;
+    };
     jobRoleArn?: string;
     executionRoleArn?: string;
   };
-  tags: Record<string, string>;
   timeout: { attemptDurationSeconds: number };
 }
 
@@ -36,9 +39,10 @@ export function buildRegisterJobDefinitionInput(
   return {
     jobDefinitionName: `sandbox-${plan.workloadId}`,
     type: JobDefinitionType.Container,
+    platformCapabilities: ["FARGATE"],
     containerProperties: {
       image: plan.imageUri,
-      command: plan.command,
+      ...(plan.command.length > 0 ? { command: plan.command } : {}),
       resourceRequirements: [
         { type: "VCPU", value: String(plan.resources.vcpus) },
         { type: "MEMORY", value: String(plan.resources.memoryMiB) }
@@ -54,10 +58,13 @@ export function buildRegisterJobDefinitionInput(
           "awslogs-stream-prefix": plan.logs.logStreamPrefix
         }
       },
+      // ponytail: compute env subnets are public-with-IGW but have no NAT/no logs VPC endpoint,
+      // so the task needs a public IP to reach CloudWatch Logs/ECR/Docker Hub at all.
+      networkConfiguration: { assignPublicIp: "ENABLED" },
       ...(jobRoleArn ? { jobRoleArn } : {}),
       ...(executionRoleArn ? { executionRoleArn } : {})
     },
-    tags: plan.tags,
+    // ponytail: tags omitted — batch:TagResource not in submitter policy; add when tagging is needed
     timeout: { attemptDurationSeconds: plan.lifecycle.timeoutSeconds }
   };
 }
@@ -66,8 +73,7 @@ export function buildSubmitJobInput(plan: ExecutionPlan, jobDefinitionArn: strin
   return {
     jobName: `sandbox-${plan.workloadId}`,
     jobQueue: plan.queueName,
-    jobDefinition: jobDefinitionArn,
-    tags: plan.tags
+    jobDefinition: jobDefinitionArn
   };
 }
 
