@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { validateAndNormalizeManifest } from "../src/domain/manifest.js";
 import { evaluateSandboxPolicies } from "../src/policy/engine.js";
-import type { Actor, Project, Manifest } from "../src/types.js";
+import { defaultPolicyProfile } from "../src/policy/default-profile.js";
+import type { Actor, Project, Manifest, PolicyProfile } from "../src/types.js";
 
 const actor: Actor = { id: "user_dev_001", role: "developer", team: "ai-platform" };
 const project: Project = { id: "project-intake-os", ownerTeam: "ai-platform", sensitivity: "internal" };
@@ -70,4 +71,60 @@ test("actor outside project owner team is denied", async () => {
 
   assert.equal(decision.result, "deny");
   assert.ok(decision.reasons.some((reason) => reason.includes("does not own")));
+});
+
+test("medium preset requires approval by default", async () => {
+  const manifest = await loadManifest("medium-preset.json");
+  const decision = evaluateSandboxPolicies({ actor, project, manifest });
+
+  assert.equal(decision.result, "requires_approval");
+  assert.ok(decision.reasons.some((reason) => reason.includes("medium")));
+});
+
+test("medium preset is auto-approved for a trusted team", async () => {
+  const manifest = await loadManifest("medium-preset.json");
+  const profile: PolicyProfile = {
+    ...defaultPolicyProfile,
+    approval: {
+      ...defaultPolicyProfile.approval,
+      autoApprove: { resourcePresets: [{ preset: "medium", teams: ["ai-platform"] }] }
+    }
+  };
+
+  const decision = evaluateSandboxPolicies({ actor, project, manifest, profile });
+
+  assert.equal(decision.result, "allow");
+  const presetResult = decision.policyResults.find((r) => r.policy === "resourcePresetPolicy");
+  assert.ok(presetResult!.reasons.some((reason) => reason.includes("auto-approved")));
+});
+
+test("medium preset auto-approve does not apply to a non-trusted team", async () => {
+  const manifest = await loadManifest("medium-preset.json");
+  const profile: PolicyProfile = {
+    ...defaultPolicyProfile,
+    approval: {
+      ...defaultPolicyProfile.approval,
+      autoApprove: { resourcePresets: [{ preset: "medium", teams: ["some-other-team"] }] }
+    }
+  };
+
+  const decision = evaluateSandboxPolicies({ actor, project, manifest, profile });
+
+  assert.equal(decision.result, "requires_approval");
+});
+
+test("medium preset is auto-approved for a trusted role", async () => {
+  const manifest = await loadManifest("medium-preset.json");
+  const seniorDev: Actor = { id: "user_senior_001", role: "senior_developer", team: "ai-platform" };
+  const profile: PolicyProfile = {
+    ...defaultPolicyProfile,
+    approval: {
+      ...defaultPolicyProfile.approval,
+      autoApprove: { resourcePresets: [{ preset: "medium", roles: ["senior_developer"] }] }
+    }
+  };
+
+  const decision = evaluateSandboxPolicies({ actor: seniorDev, project, manifest, profile });
+
+  assert.equal(decision.result, "allow");
 });

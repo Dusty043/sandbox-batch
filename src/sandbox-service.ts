@@ -396,6 +396,111 @@ export class SandboxService {
     };
   }
 
+  // A pending_approval record is terminal with no stored execution plan (the
+  // manifest never got past the policy gate), so approving re-runs the
+  // plan/dispatch steps from submit() rather than "resuming" anything.
+  async approve({ actor, workloadId }: { actor: Actor; workloadId: string }) {
+    const record = await this.workloadStore.get(workloadId);
+    if (!record) {
+      return { result: "not_found" as const };
+    }
+
+    if (record.status !== "pending_approval") {
+      return {
+        result: "invalid_state" as const,
+        reasons: [`Workload is '${record.status}', not pending_approval.`]
+      };
+    }
+
+    if (!canApprove(actor)) {
+      return {
+        result: "deny" as const,
+        reasons: ["Actor is not authorized to approve workloads."]
+      };
+    }
+
+    const manifest = record.manifestJson;
+    if (!manifest) {
+      return { result: "invalid_state" as const, reasons: ["Workload has no manifest to approve."] };
+    }
+
+    const now = this.clock();
+    const project: Project = { id: record.project, ownerTeam: record.owner };
+
+    await this.auditStore.append({
+      type: "SANDBOX_WORKLOAD_APPROVED",
+      workloadId,
+      actorId: actor.id,
+      projectId: record.project,
+      details: { approvedBy: actor.id, submittedBy: record.actorId }
+    });
+
+    const executionPlan = hydratePlan(
+      buildExecutionPlan({ workloadId, actor, project, manifest, now }),
+      this.config
+    );
+
+    const planDecision = authorizeExecutionPlan({ actor, plan: executionPlan });
+    if (planDecision.result !== "allow") {
+      const denied = await this.workloadStore.update(workloadId, {
+        status: "policy_denied",
+        policyDecisionJson: planDecision as unknown as PolicyDecision,
+        executionPlanJson: executionPlan,
+        finishedAt: now.toISOString()
+      });
+
+      await this.auditStore.append({
+        type: "SANDBOX_EXECUTION_PLAN_DENIED",
+        workloadId,
+        actorId: actor.id,
+        projectId: record.project,
+        details: { reasons: planDecision.reasons }
+      });
+
+      return { result: "deny" as const, reasons: planDecision.reasons, record: denied };
+    }
+
+    await this.auditStore.append({
+      type: "SANDBOX_EXECUTION_PLANNED",
+      workloadId,
+      actorId: actor.id,
+      projectId: record.project,
+      details: { lane: executionPlan.lane, queueName: executionPlan.queueName }
+    });
+
+    await this.workloadStore.update(workloadId, {
+      status: "planned",
+      lane: executionPlan.lane,
+      executionPlanJson: executionPlan,
+      artifactBucket: executionPlan.artifacts.bucket,
+      artifactPrefix: executionPlan.artifacts.prefix,
+      logGroup: executionPlan.logs.logGroup
+    });
+
+    const submission = await this.adapter.submit(executionPlan);
+
+    const submitted = await this.workloadStore.update(workloadId, {
+      status: "submitted",
+      providerExecutionId: submission.providerExecutionId,
+      submittedAt: this.clock().toISOString()
+    });
+
+    await this.auditStore.append({
+      type: "SANDBOX_WORKLOAD_PROVIDER_SUBMITTED",
+      workloadId,
+      actorId: actor.id,
+      projectId: record.project,
+      details: { providerExecutionId: submission.providerExecutionId }
+    });
+
+    return {
+      result: "allow" as const,
+      executionPlan,
+      providerExecutionId: submission.providerExecutionId,
+      record: submitted
+    };
+  }
+
   async syncStatus(workloadId: string): Promise<WorkloadRecord | null> {
     const record = await this.workloadStore.get(workloadId);
     if (!record || !record.providerExecutionId) {
@@ -589,6 +694,10 @@ function canCancel(actor: Actor, record: WorkloadRecord): boolean {
   if (actor.role === "platform_admin") return true;
   if (actor.role === "maintainer" && actor.team === record.owner) return true;
   return actor.id === record.actorId;
+}
+
+function canApprove(actor: Actor): boolean {
+  return actor.role === "platform_admin" || actor.role === "approver";
 }
 
 export function mapProviderStatus(providerStatus: string | undefined): string {

@@ -17,7 +17,7 @@ export function evaluateSandboxPolicies({
     actorMustBelongToProjectPolicy({ actor, project }),
     workloadTypePolicy({ manifest, profile }),
     imagePolicy({ manifest, profile }),
-    resourcePresetPolicy({ manifest, profile }),
+    resourcePresetPolicy({ manifest, profile, actor }),
     networkPolicy({ manifest, profile }),
     persistencePolicy({ manifest, profile }),
     lifecyclePolicy({ manifest, profile }),
@@ -125,7 +125,7 @@ function imagePolicy({ manifest, profile }: { manifest: Manifest; profile: Polic
   return allow("imagePolicy");
 }
 
-function resourcePresetPolicy({ manifest, profile }: { manifest: Manifest; profile: PolicyProfile }): PolicyResult {
+function resourcePresetPolicy({ manifest, profile, actor }: { manifest: Manifest; profile: PolicyProfile; actor: Actor }): PolicyResult {
   const preset = manifest.spec.resources.preset;
 
   if (profile.hardDeny.resourcePresets.includes(preset)) {
@@ -135,6 +135,18 @@ function resourcePresetPolicy({ manifest, profile }: { manifest: Manifest; profi
   }
 
   if (profile.approval.resourcePresets.includes(preset)) {
+    const autoApproveRule = profile.approval.autoApprove?.resourcePresets?.find((r) => r.preset === preset);
+    const isTrusted = Boolean(
+      autoApproveRule && (autoApproveRule.teams?.includes(actor.team) || autoApproveRule.roles?.includes(actor.role))
+    );
+    if (isTrusted) {
+      return {
+        policy: "resourcePresetPolicy",
+        result: "allow",
+        reasons: [`Resource preset '${preset}' auto-approved for trusted actor (team: ${actor.team}, role: ${actor.role}).`],
+        patches: []
+      };
+    }
     return requiresApproval("resourcePresetPolicy", [
       `Resource preset '${preset}' requires approval.`
     ]);

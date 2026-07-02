@@ -386,3 +386,21 @@ main { max-width: 1080px; margin: 0 auto; padding: 24px; }
   .submit-grid { grid-template-columns: 1fr; }
   .topbar { flex-wrap: wrap; gap: 12px; }
 }
+
+/* ---------- Toast ---------- */
+
+.toast {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--ink);
+  color: var(--deny-soft);
+  border: 1px solid var(--deny);
+  border-radius: 8px;
+  padding: 10px 16px;
+  font-size: 13px;
+  max-width: min(480px, calc(100vw - 48px));
+  z-index: 200;
+  box-shadow: 0 6px 20px rgba(28, 36, 48, 0.25);
+}

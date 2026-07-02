@@ -100,6 +100,11 @@ export interface PolicyProfile {
     ttlHoursAbove: number;
     secrets: boolean;
     mutableLatestTag: boolean;
+    // Lets specific teams/roles skip the human approval step for a preset that
+    // would otherwise require it. Empty/absent until trusted teams are known.
+    autoApprove?: {
+      resourcePresets?: Array<{ preset: ResourcePreset; teams?: string[]; roles?: string[] }>;
+    };
   };
   hardDeny: {
     workloadTypes: WorkloadType[];

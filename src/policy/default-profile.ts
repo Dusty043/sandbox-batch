@@ -27,7 +27,11 @@ export const defaultPolicyProfile: PolicyProfile = {
     networkExposures: ["private"],
     ttlHoursAbove: 24,
     secrets: true,
-    mutableLatestTag: true
+    mutableLatestTag: true,
+    // ponytail: empty until trusted teams/roles are known — populate once the
+    // actor directory (SANDBOX_API_KEYS) exists, e.g.:
+    // { resourcePresets: [{ preset: "medium", teams: ["ai-platform"] }] }
+    autoApprove: { resourcePresets: [] }
   },
   hardDeny: {
     workloadTypes: ["service", "scheduled", "crashbox"],

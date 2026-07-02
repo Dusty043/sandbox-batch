@@ -138,6 +138,15 @@ export function createServer({
         return sendJson(res, result.result === "not_found" ? 404 : 200, result);
       }
 
+      const approveMatch = url.pathname.match(/^\/sandbox\/workloads\/([^/]+)\/approve$/);
+      if (req.method === "POST" && approveMatch) {
+        const result = await service!.approve({
+          actor,
+          workloadId: approveMatch[1]
+        });
+        return sendJson(res, approveResultStatus(result.result), result);
+      }
+
       const logsMatch = url.pathname.match(/^\/sandbox\/workloads\/([^/]+)\/logs$/);
       if (req.method === "GET" && logsMatch) {
         const logs = await service!.getLogs(logsMatch[1]);
@@ -175,6 +184,7 @@ export function createServer({
         [/^\/sandbox\/workloads\/[^/]+\/audit$/, ["GET"]],
         [/^\/sandbox\/workloads\/[^/]+\/report$/, ["GET"]],
         [/^\/sandbox\/workloads\/[^/]+\/cancel$/, ["POST"]],
+        [/^\/sandbox\/workloads\/[^/]+\/approve$/, ["POST"]],
         [/^\/sandbox\/workloads\/[^/]+\/logs$/, ["GET"]],
         [/^\/sandbox\/workloads\/[^/]+\/mock\/succeed$/, ["POST"]],
         [/^\/sandbox\/workloads\/[^/]+\/mock\/fail$/, ["POST"]],
@@ -236,6 +246,16 @@ function mockResultStatus(result: string): number {
     case "not_running": return 409;
     case "unsupported": return 400;
     case "invalid_outcome": return 400;
+    default: return 500;
+  }
+}
+
+function approveResultStatus(result: string): number {
+  switch (result) {
+    case "allow": return 200;
+    case "not_found": return 404;
+    case "deny": return 403;
+    case "invalid_state": return 409;
     default: return 500;
   }
 }

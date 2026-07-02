@@ -130,6 +130,7 @@ function renderReportInto(container, report) {
 
   const logsText = report.logs.length ? report.logs.join("\n") : "(no logs yet)";
   const isTerminal = TERMINAL_STATUSES.has(report.status);
+  const isPendingApproval = report.status === "pending_approval";
 
   container.innerHTML = `
     <div class="report-head">
@@ -142,6 +143,11 @@ function renderReportInto(container, report) {
       <div class="report-section-label">Submitted by</div>
       <div class="mono">${escapeHtml(report.submittedBy)} · ${escapeHtml(report.project)}</div>
     </div>
+    ${isPendingApproval ? `
+    <div class="report-section">
+      <div class="report-section-label">Held for approval</div>
+      <ul class="timeline">${(report.policyDecision?.reasons || []).map((r) => `<li>${escapeHtml(r)}</li>`).join("")}</ul>
+    </div>` : ""}
     <div class="report-section">
       <div class="report-section-label">Timeline</div>
       <ul class="timeline">${timelineItems}</ul>
@@ -151,6 +157,7 @@ function renderReportInto(container, report) {
       <div class="log-box">${escapeHtml(logsText)}</div>
     </div>
     <div class="report-actions">
+      ${isPendingApproval ? `<button class="btn btn-primary approve-btn" data-id="${escapeHtml(report.workloadId)}">Approve</button>` : ""}
       ${!isTerminal ? `<button class="btn cancel-btn" data-id="${escapeHtml(report.workloadId)}">Cancel</button>` : ""}
     </div>
   `;
@@ -162,6 +169,29 @@ function renderReportInto(container, report) {
       await api(`/sandbox/workloads/${cancelBtn.dataset.id}/cancel`, { method: "POST" });
     });
   }
+
+  const approveBtn = container.querySelector(".approve-btn");
+  if (approveBtn) {
+    approveBtn.addEventListener("click", async () => {
+      approveBtn.disabled = true;
+      const { status, body } = await api(`/sandbox/workloads/${approveBtn.dataset.id}/approve`, { method: "POST" });
+      if (status !== 200) {
+        showToast(`${body.result || "error"}: ${(body.reasons || []).join("; ")}`);
+        approveBtn.disabled = false;
+      }
+    });
+  }
+}
+
+// A poll-driven panel gets its innerHTML replaced every tick, which would wipe
+// an inline error banner before anyone could read it — so action feedback
+// lives in a toast outside the polled container instead.
+function showToast(message, timeoutMs = 5000) {
+  const toast = document.createElement("div");
+  toast.className = "toast";
+  toast.textContent = message;
+  document.body.appendChild(toast);
+  setTimeout(() => toast.remove(), timeoutMs);
 }
 
 function pollReport(workloadId, container, onUpdate) {

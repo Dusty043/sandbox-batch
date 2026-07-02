@@ -448,6 +448,84 @@ test("POST /sandbox/workloads/:id/cancel returns 404 for unknown workload", asyn
   }
 });
 
+// --- approve ---
+
+test("POST /sandbox/workloads/:id/approve dispatches a pending_approval workload for an approver", async () => {
+  const service = makeService();
+  const approver = { id: "user_admin_001", role: "platform_admin", team: "ai-platform" };
+  const { start, stop } = createServer({
+    service,
+    authProvider: { authenticate: () => ({ actor: approver }) }
+  });
+  const server = await start(0);
+  const { port } = server.address() as AddressInfo;
+  const base = `http://localhost:${port}`;
+
+  async function req(method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
+    return new Promise((resolve, reject) => {
+      const payload = body ? JSON.stringify(body) : null;
+      const r = http.request(`${base}${path}`, { method, headers: { "content-type": "application/json", authorization: "Bearer x" } }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c: Buffer) => chunks.push(c));
+        res.on("end", () => resolve({ status: res.statusCode!, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) }));
+      });
+      r.on("error", reject);
+      if (payload) r.write(payload);
+      r.end();
+    });
+  }
+
+  try {
+    const manifest = await loadManifest("private-network-approval.json");
+    const { body: sub } = await req("POST", "/sandbox/workloads", { manifest });
+    assert.equal(sub.result, "requires_approval");
+
+    const { status, body } = await req("POST", `/sandbox/workloads/${sub.workloadId}/approve`);
+    assert.equal(status, 200);
+    assert.equal(body.result, "allow");
+    assert.equal(body.record.status, "submitted");
+  } finally {
+    await stop();
+  }
+});
+
+test("POST /sandbox/workloads/:id/approve returns 403 for an actor without approver role", async () => {
+  const { req, stop } = await setupServer();
+  try {
+    const manifest = await loadManifest("private-network-approval.json");
+    const { body: sub } = await req("POST", "/sandbox/workloads", { manifest });
+    assert.equal(sub.result, "requires_approval");
+
+    const { status, body } = await req("POST", `/sandbox/workloads/${sub.workloadId}/approve`);
+    assert.equal(status, 403);
+    assert.equal(body.result, "deny");
+  } finally {
+    await stop();
+  }
+});
+
+test("POST /sandbox/workloads/:id/approve returns 404 for unknown workload", async () => {
+  const { req, stop } = await setupServer();
+  try {
+    const { status, body } = await req("POST", "/sandbox/workloads/sw_ghost/approve");
+    assert.equal(status, 404);
+    assert.equal(body.result, "not_found");
+  } finally {
+    await stop();
+  }
+});
+
+test("PUT /sandbox/workloads/{id}/approve returns 405 with Allow: POST", async () => {
+  const { req, stop } = await setupServer();
+  try {
+    const { status, body } = await req("PUT", "/sandbox/workloads/sw_ghost/approve");
+    assert.equal(status, 405);
+    assert.deepEqual(body.allow, ["POST"]);
+  } finally {
+    await stop();
+  }
+});
+
 // --- logs ---
 
 test("GET /sandbox/workloads/:id/logs returns array", async () => {
