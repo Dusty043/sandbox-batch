@@ -1,0 +1,10 @@
+{
+  "rewrites": [
+    { "source": "/health", "destination": "/api/health" },
+    { "source": "/sandbox/:path*", "destination": "/api/sandbox/:path*" },
+    { "source": "/admin/:path*", "destination": "/api/admin/:path*" }
+  ],
+  "crons": [
+    { "path": "/api/cron/cleanup", "schedule": "* * * * *" }
+  ]
+}
