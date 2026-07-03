@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sandbox Runtime</title>
+<link rel="stylesheet" href="/ui/styles.css">
+</head>
+<body>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">SANDBOX RUNTIME</span>
+      <span class="brand-scope">job → aws-batch</span>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab is-active" data-tab="submit" role="tab" aria-selected="true">Submit</button>
+      <button class="tab" data-tab="ops" role="tab" aria-selected="false">Ops</button>
+    </nav>
+    <div class="key-status">
+      <span class="key-dot" id="key-dot"></span>
+      <span id="key-label">no key</span>
+      <button class="link-btn" id="change-key-btn">change</button>
+    </div>
+  </header>
+
+  <main>
+
+    <!-- ===== Submit tab ===== -->
+    <section id="panel-submit" class="panel is-active">
+
+      <div class="submit-grid">
+
+        <div class="card form-card">
+          <div class="card-label">New submission</div>
+
+          <label class="field-label" for="preset-select">Start from a preset</label>
+          <select id="preset-select" class="select"></select>
+
+          <label class="field-label" for="manifest-input">Manifest</label>
+          <textarea id="manifest-input" class="textarea" spellcheck="false"></textarea>
+
+          <button id="submit-btn" class="btn btn-primary">Submit workload</button>
+
+          <div id="submit-outcome" class="outcome-banner is-hidden"></div>
+        </div>
+
+        <div class="card report-card">
+          <div class="card-label">Live tracking</div>
+          <div id="report-empty" class="empty-state">Submit a workload to see it here.</div>
+          <div id="report-view" class="report-view is-hidden"></div>
+        </div>
+
+      </div>
+
+      <div class="card history-card">
+        <div class="card-label">Your submissions this session</div>
+        <div id="history-empty" class="empty-state">Nothing yet.</div>
+        <table class="table is-hidden" id="history-table">
+          <thead><tr><th>Workload</th><th>Name</th><th>Status</th><th>Submitted</th><th></th></tr></thead>
+          <tbody id="history-body"></tbody>
+        </table>
+      </div>
+
+    </section>
+
+    <!-- ===== Ops tab ===== -->
+    <section id="panel-ops" class="panel">
+
+      <div class="filter-row" id="filter-row"></div>
+
+      <div class="card">
+        <div id="ops-empty" class="empty-state">No workloads match this filter.</div>
+        <table class="table is-hidden" id="ops-table">
+          <thead><tr><th>Workload</th><th>Submitted by</th><th>Project</th><th>Status</th><th>Created</th></tr></thead>
+          <tbody id="ops-body"></tbody>
+        </table>
+      </div>
+
+      <div id="ops-report" class="card ops-report is-hidden">
+        <button class="link-btn" id="ops-report-close">← back to list</button>
+        <div id="ops-report-view"></div>
+      </div>
+
+    </section>
+
+  </main>
+
+  <div id="key-modal" class="modal-backdrop is-hidden">
+    <div class="modal">
+      <div class="card-label">API key</div>
+      <p class="modal-copy">Paste the Bearer key your admin gave you. Leave it blank if the server isn't running with auth enabled.</p>
+      <input id="key-input" class="text-input" type="password" placeholder="sk-..." autocomplete="off">
+      <div class="modal-actions">
+        <button class="btn" id="key-skip-btn">Continue without a key</button>
+        <button class="btn btn-primary" id="key-save-btn">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/ui/app.js"></script>
+</body>
+</html>

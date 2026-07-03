@@ -1,0 +1,37 @@
+{
+  "apiVersion": "sandbox/v1",
+  "kind": "Workload",
+  "metadata": {
+    "name": "eval-medium",
+    "project": "project-intake-os",
+    "owner": "ai-platform"
+  },
+  "spec": {
+    "type": "job",
+    "image": {
+      "uri": "123456789.dkr.ecr.ap-southeast-1.amazonaws.com/intake-os:git-abc123"
+    },
+    "command": ["pnpm", "demo:evaluation-orchestrator"],
+    "resources": {
+      "preset": "medium"
+    },
+    "network": {
+      "exposure": "none"
+    },
+    "persistence": {
+      "mode": "artifact"
+    },
+    "artifacts": {
+      "collect": ["/app/artifacts"],
+      "retentionDays": 7
+    },
+    "logs": {
+      "retentionDays": 14
+    },
+    "lifecycle": {
+      "ttlHours": 4,
+      "maxRuntimeMinutes": 60,
+      "retryAttempts": 0
+    }
+  }
+}
