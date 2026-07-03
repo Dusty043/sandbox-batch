@@ -1,13 +1,8 @@
 import http from "node:http";
 import { fileURLToPath } from "node:url";
 import { resolveStaticFile } from "./static-handler.js";
-import { SandboxService } from "../sandbox-service.js";
-import { InMemoryWorkloadStore } from "../store/in-memory-store.js";
-import { InMemoryAuditStore } from "../audit/audit-store.js";
-import { createAdapter } from "../adapters/adapter-factory.js";
-import { loadRuntimeConfig } from "../config/runtime-config.js";
-import { defaultPolicyProfile } from "../policy/default-profile.js";
-import { ApiKeyAuthProvider } from "../auth/api-key-auth.js";
+import { createProdService } from "./bootstrap.js";
+import type { SandboxService } from "../sandbox-service.js";
 import type { AuthProvider } from "../auth/api-key-auth.js";
 import type { Actor, Project, WorkloadStatus } from "../types.js";
 
@@ -25,26 +20,22 @@ const DEV_PROJECT: Project = {
 
 const DEFAULT_PUBLIC_DIR = fileURLToPath(new URL("../../public", import.meta.url));
 
-export function createServer({
-  service,
-  authProvider = null,
-  mockControlsEnabled = process.env.MOCK_CONTROLS_ENABLED !== "false",
-  startPollingLoop = false,
-  startCleanupLoop = false,
-  pollIntervalMs = 2_000,
-  cleanupIntervalMs = 60_000,
-  publicDir = DEFAULT_PUBLIC_DIR
-}: {
+export interface HandleRequestDeps {
   service?: SandboxService;
   authProvider?: AuthProvider | null;
   mockControlsEnabled?: boolean;
-  startPollingLoop?: boolean;
-  startCleanupLoop?: boolean;
-  pollIntervalMs?: number;
-  cleanupIntervalMs?: number;
   publicDir?: string;
-} = {}) {
-  const server = http.createServer(async (req, res) => {
+}
+
+// The whole router, extracted so it can be driven by both the local-dev
+// http.Server (below) and a serverless function (api/[...path].ts on the
+// deploy-vercel-supabase branch) — same request/response shapes, same logic,
+// one source of truth for routing, auth, and the 405 method map.
+export async function handleRequest(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  { service, authProvider = null, mockControlsEnabled = process.env.MOCK_CONTROLS_ENABLED !== "false", publicDir = DEFAULT_PUBLIC_DIR }: HandleRequestDeps
+): Promise<void> {
     try {
       const url = new URL(req.url!, `http://${req.headers.host}`);
 
@@ -58,7 +49,8 @@ export function createServer({
         const file = await resolveStaticFile(publicDir, url.pathname);
         if (!file) return sendJson(res, 404, { error: "not_found" });
         res.writeHead(200, { "content-type": file.contentType, "content-length": file.body.length });
-        return res.end(file.body);
+        res.end(file.body);
+        return;
       }
 
       // Authenticate — when an authProvider is configured every non-health request requires a valid key
@@ -204,7 +196,28 @@ export function createServer({
       console.error("Unhandled error:", err);
       return sendJson(res, 500, { error: "Internal server error" });
     }
-  });
+}
+
+// Local-dev / EC2-track server. The setInterval loops here are how status
+// stays fresh without a serverless getSubmissionReport-triggered sync — only
+// meaningful where a persistent process actually exists.
+export function createServer({
+  service,
+  authProvider = null,
+  mockControlsEnabled = process.env.MOCK_CONTROLS_ENABLED !== "false",
+  startPollingLoop = false,
+  startCleanupLoop = false,
+  pollIntervalMs = 2_000,
+  cleanupIntervalMs = 60_000,
+  publicDir = DEFAULT_PUBLIC_DIR
+}: HandleRequestDeps & {
+  startPollingLoop?: boolean;
+  startCleanupLoop?: boolean;
+  pollIntervalMs?: number;
+  cleanupIntervalMs?: number;
+} = {}) {
+  const deps: HandleRequestDeps = { service, authProvider, mockControlsEnabled, publicDir };
+  const server = http.createServer((req, res) => handleRequest(req, res, deps));
 
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let cleanupTimer: ReturnType<typeof setInterval> | null = null;
@@ -295,18 +308,14 @@ function sendJson(res: http.ServerResponse, statusCode: number, payload: unknown
 
 // Bootstrap — only runs when executed directly (not when imported by tests)
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const config = loadRuntimeConfig(process.env);
-  const adapter = createAdapter(process.env);
+  if (process.env.DATABASE_URL) {
+    console.log("sandbox: using Postgres-backed storage");
+  } else {
+    console.warn("sandbox: WARNING — DATABASE_URL not set, using in-memory storage (state lost on restart)");
+  }
 
-  const svc = new SandboxService({
-    workloadStore: new InMemoryWorkloadStore(),
-    auditStore: new InMemoryAuditStore(),
-    adapter,
-    policyProfile: defaultPolicyProfile,
-    config
-  });
+  const { service: svc, authProvider, config } = createProdService(process.env);
 
-  const authProvider = ApiKeyAuthProvider.fromEnv(process.env);
   if (authProvider) {
     console.log("sandbox: API key auth enabled");
   } else {
