@@ -27,6 +27,11 @@ const ACTIVE_STATUSES: WorkloadStatus[] = ["submitted", "planned", "running"];
 // the service layer ignores it — the sandbox decision stands.
 const TERMINAL_STATUSES = new Set<WorkloadStatus>(["succeeded", "failed", "cancelled", "expired", "policy_denied"]);
 
+// Caps how often getSubmissionReport re-queries the provider. Without this,
+// N open browser tabs each polling /report every 3s would mean N provider
+// status calls per poll interval, for as long as the job runs.
+const REPORT_STALENESS_MS = 10_000;
+
 interface SandboxServiceOptions {
   workloadStore: WorkloadStore;
   auditStore: AuditStore;
@@ -501,13 +506,23 @@ export class SandboxService {
     };
   }
 
-  async syncStatus(workloadId: string): Promise<WorkloadRecord | null> {
+  // maxStaleMs exists for callers with no background sync loop of their own
+  // (e.g. a serverless getSubmissionReport on every poll) — it caps how often
+  // a single record re-queries the provider, regardless of how many callers
+  // ask at once. Omit it for callers that already control their own cadence
+  // (syncActive's loop, an explicit manual sync).
+  async syncStatus(workloadId: string, opts: { maxStaleMs?: number } = {}): Promise<WorkloadRecord | null> {
     const record = await this.workloadStore.get(workloadId);
     if (!record || !record.providerExecutionId) {
       return record;
     }
 
     if (TERMINAL_STATUSES.has(record.status)) return record;
+
+    if (opts.maxStaleMs !== undefined) {
+      const ageMs = this.clock().getTime() - new Date(record.updatedAt).getTime();
+      if (ageMs < opts.maxStaleMs) return record;
+    }
 
     const providerStatus = await this.adapter.getStatus(record.providerExecutionId);
     const mapped = mapProviderStatus(providerStatus) as WorkloadStatus;
@@ -544,7 +559,7 @@ export class SandboxService {
   }
 
   async getSubmissionReport(workloadId: string): Promise<SubmissionReport | null> {
-    const record = await this.workloadStore.get(workloadId);
+    const record = await this.syncStatus(workloadId, { maxStaleMs: REPORT_STALENESS_MS });
     if (!record) return null;
 
     const [timeline, logs] = await Promise.all([

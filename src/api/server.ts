@@ -2,8 +2,7 @@ import http from "node:http";
 import { fileURLToPath } from "node:url";
 import { resolveStaticFile } from "./static-handler.js";
 import { SandboxService } from "../sandbox-service.js";
-import { InMemoryWorkloadStore } from "../store/in-memory-store.js";
-import { InMemoryAuditStore } from "../audit/audit-store.js";
+import { createStores } from "../store/select-stores.js";
 import { createAdapter } from "../adapters/adapter-factory.js";
 import { loadRuntimeConfig } from "../config/runtime-config.js";
 import { defaultPolicyProfile } from "../policy/default-profile.js";
@@ -297,10 +296,16 @@ function sendJson(res: http.ServerResponse, statusCode: number, payload: unknown
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const config = loadRuntimeConfig(process.env);
   const adapter = createAdapter(process.env);
+  const { workloadStore, auditStore } = createStores(process.env);
+  if (process.env.DATABASE_URL) {
+    console.log("sandbox: using Postgres-backed storage");
+  } else {
+    console.warn("sandbox: WARNING — DATABASE_URL not set, using in-memory storage (state lost on restart)");
+  }
 
   const svc = new SandboxService({
-    workloadStore: new InMemoryWorkloadStore(),
-    auditStore: new InMemoryAuditStore(),
+    workloadStore,
+    auditStore,
     adapter,
     policyProfile: defaultPolicyProfile,
     config
