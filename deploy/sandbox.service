@@ -1,0 +1,19 @@
+[Unit]
+Description=Sandbox Runtime control plane (Phase 1)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sandbox
+WorkingDirectory=/opt/sandbox-runtime-phase1
+EnvironmentFile=/opt/sandbox-runtime-phase1/.env
+ExecStart=/usr/bin/npm run server
+Restart=on-failure
+RestartSec=5
+# In-memory state means a restart loses workload/audit history — keep restarts rare.
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Install]
+WantedBy=multi-user.target
